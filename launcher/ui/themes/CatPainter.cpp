@@ -38,30 +38,40 @@ CatPainter::CatPainter(const QString& path, QObject* parent) : QObject(parent)
     }
 }
 
+void CatPainter::setPaused(bool paused)
+{
+    if (m_movie) {
+        m_movie->setPaused(paused);
+    }
+}
+
 void CatPainter::paint(QPainter* painter, const QRect& viewport)
 {
-    QPixmap frame = m_image;
-    if (m_movie && m_movie->isValid()) {
-        frame = m_movie->currentPixmap();
+    const QPixmap frame = m_movie && m_movie->isValid() ? m_movie->currentPixmap() : m_image;
+    if (frame.isNull() || viewport.isEmpty()) {
+        return;
     }
 
-    auto fit = APPLICATION->settings()->get("CatFit").toString();
-    painter->setOpacity(APPLICATION->settings()->get("CatOpacity").toFloat() / 100);
-    int widWidth = viewport.width();
-    int widHeight = viewport.height();
-    auto aspectMode = Qt::IgnoreAspectRatio;
+    const auto fit = APPLICATION->settings()->get("CatFit").toString();
+    QSize size = viewport.size();
     if (fit == "fill") {
-        aspectMode = Qt::KeepAspectRatio;
+        size = frame.size().scaled(viewport.size(), Qt::KeepAspectRatio);
     } else if (fit == "fit") {
-        aspectMode = Qt::KeepAspectRatio;
-        if (frame.width() < widWidth)
-            widWidth = frame.width();
-        if (frame.height() < widHeight)
-            widHeight = frame.height();
+        size = frame.size().scaled(viewport.size().boundedTo(frame.size()), Qt::KeepAspectRatio);
     }
-    auto pixmap = frame.scaled(widWidth, widHeight, aspectMode, Qt::SmoothTransformation);
-    QRect rectOfPixmap = pixmap.rect();
-    rectOfPixmap.moveBottomRight(viewport.bottomRight());
-    painter->drawPixmap(rectOfPixmap.topLeft(), pixmap);
+
+    // Smooth scaling is expensive, so only do it when something is different
+    const qreal ratio = painter->device()->devicePixelRatio();
+    const QSize pixelSize = size * ratio;
+    if (m_scaledFrom != frame.cacheKey() || m_scaled.size() != pixelSize) {
+        m_scaled = frame.scaled(pixelSize, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        m_scaled.setDevicePixelRatio(ratio);
+        m_scaledFrom = frame.cacheKey();
+    }
+
+    m_lastRect = QRect({}, size);
+    m_lastRect.moveBottomRight(viewport.bottomRight());
+    painter->setOpacity(APPLICATION->settings()->get("CatOpacity").toFloat() / 100);
+    painter->drawPixmap(m_lastRect.topLeft(), m_scaled);
     painter->setOpacity(1.0);
-};
+}

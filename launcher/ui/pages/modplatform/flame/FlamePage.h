@@ -41,13 +41,13 @@
 #include "modplatform/ModIndex.h"
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
 #include "ui/widgets/ModFilterWidget.h"
-#include "ui/widgets/ProgressWidget.h"
 
 namespace Ui {
 class FlamePage;
 }
 
 class NewInstanceDialog;
+class PackBrowser;
 
 namespace Flame {
 class ListModel;
@@ -60,7 +60,7 @@ class FlamePage : public QWidget, public ModpackProviderBasePage {
     explicit FlamePage(NewInstanceDialog* dialog, QWidget* parent = 0);
     ~FlamePage() override;
     QString displayName() const override { return "CurseForge"; }
-    QIcon icon() const override { return QIcon::fromTheme("flame"); }
+    QIcon icon() const override { return QIcon::fromTheme("brand-flame"); }
     QString id() const override { return "flame"; }
     QString helpPage() const override { return "Flame-platform"; }
     bool shouldDisplay() const override;
@@ -92,7 +92,7 @@ class FlamePage : public QWidget, public ModpackProviderBasePage {
 
     int m_selectedVersionIndex = -1;
 
-    ProgressWidget m_fetchProgress;
+    PackBrowser* m_browser = nullptr;
 
     // Used to do instant searching with a delay to cache quick changes
     QTimer m_searchTimer;

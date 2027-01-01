@@ -55,6 +55,7 @@ class LaunchController;
 class LocalPeer;
 class InstanceWindow;
 class MainWindow;
+class SettingsWindow;
 class ViewLogWindow;
 class GenericPageProvider;
 class QFile;
@@ -69,9 +70,7 @@ class ExternalUpdater;
 class BaseProfilerFactory;
 class BaseDetachedToolFactory;
 class TranslationsModel;
-class ITheme;
 class ThemeManager;
-class IconTheme;
 class BaseInstance;
 class MinecraftInstance;
 
@@ -189,7 +188,8 @@ class Application : public QApplication {
     void updateIsRunning(bool running);
     bool updatesAreAllowed() const;
 
-    void ShowGlobalSettings(class QWidget* parent, QString openPage = QString());
+    /// @param wait Don't return before the window is closed
+    void ShowGlobalSettings(class QWidget* parent, QString openPage = QString(), bool wait = false);
 
     bool updaterEnabled();
     static QString updaterBinaryName();
@@ -275,6 +275,9 @@ class Application : public QApplication {
 
     // main window, if any
     MainWindow* m_mainWindow = nullptr;
+
+    // settings window, if any
+    SettingsWindow* m_settingsWindow = nullptr;
 
     // log window, if any
     ViewLogWindow* m_viewLogWindow = nullptr;

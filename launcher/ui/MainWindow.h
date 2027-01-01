@@ -41,17 +41,23 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QPointer>
 #include <QProcess>
 #include <QTimer>
+#include <optional>
 
+#include "LaunchMode.h"
+#include "minecraft/MinecraftInstance.h"
 #include "minecraft/auth/MinecraftAccount.h"
 
-class EditableLabel;
+class FlatButton;
+class InstanceDetailsPanel;
+class LibrarySidebar;
 class LaunchController;
 class NewsChecker;
-class QLabel;
-class QTextEdit;
-class QToolButton;
+class QActionGroup;
+class AppBar;
+class QLineEdit;
 class InstanceProxyModel;
 class MinecraftInstance;
 class MinecraftLauncher;
@@ -73,6 +79,7 @@ class MainWindow : public QMainWindow {
     bool eventFilter(QObject* obj, QEvent* ev) override;
     void closeEvent(QCloseEvent* event) override;
     void changeEvent(QEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
 
     void checkInstancePathForProblems();
 
@@ -81,9 +88,6 @@ class MainWindow : public QMainWindow {
     void processURLs(QList<QUrl> urls);
    signals:
     void isClosing();
-
-   protected:
-    QMenu* createPopupMenu() override;
 
    private slots:
     void onCatToggled(bool);
@@ -111,8 +115,6 @@ class MainWindow : public QMainWindow {
     void on_actionViewInstanceFolder_triggered();
     void on_actionViewCentralModsFolder_triggered();
 
-    void on_actionViewIconThemeFolder_triggered();
-    void on_actionViewWidgetThemeFolder_triggered();
     void on_actionViewCatPackFolder_triggered();
     void on_actionViewIconsFolder_triggered();
     void on_actionViewLogsFolder_triggered();
@@ -151,6 +153,7 @@ class MainWindow : public QMainWindow {
     void on_actionMoreNews_triggered();
 
     void newsButtonClicked();
+    void dismissNews();
 
     void on_actionLaunchInstance_triggered();
 
@@ -185,9 +188,9 @@ class MainWindow : public QMainWindow {
 
     void showInstanceContextMenu(const QPoint&);
 
-    void updateMainToolBar();
+    void updateMenuBar();
 
-    void updateLaunchButton();
+    void populateLaunchMenu();
 
     void updateThemeMenu();
 
@@ -209,15 +212,14 @@ class MainWindow : public QMainWindow {
 
     void repopulateAccountsMenu();
 
-    void updateNewsLabel();
+    void updateNews();
 
     void konamiTriggered();
 
     void globalSettingsClosed();
 
-    void setStatusBarVisibility(bool);
-
-    void lockToolbars(bool);
+    void filterByGroup(std::optional<QString> group);
+    void searchChanged(const QString& text);
 
 #ifndef Q_OS_MACOS
     void keyReleaseEvent(QKeyEvent* event) override;
@@ -228,14 +230,25 @@ class MainWindow : public QMainWindow {
    private:
     void retranslateUi();
 
-    void updateInstanceToolBarOrientation(Qt::Orientation orientation);
+    QWidget* createLibrary();
+    void createMenus();
+    void createShortcuts();
+
+    /// Instances only load their component list on demand. Things that work with it have to make sure that happened.
+    void ensureComponentsLoaded();
+    void launchSelected(LaunchMode mode);
+    void showInstancePage(const QString& page);
+    void storeSelection();
+    void updatePlaceholder();
+    void togglePanel(QWidget* panel, const QString& setting, bool& force);
+    void updatePanels();
 
     void addInstance(const QString& url = QString(), const QMap<QString, QString>& extra_info = {});
     void setCatBackground(bool enabled);
     void updateCatState();
-    void updateInstanceToolIcon(QString new_icon);
+    void updateInstanceIcon(const QString& key);
     void setSelectedInstanceById(const QString& id);
-    void updateStatusCenter();
+    void updateSummary();
     void setInstanceActionsEnabled(bool enabled);
 
     void runModalTask(Task* task);
@@ -248,20 +261,29 @@ class MainWindow : public QMainWindow {
     // these are managed by Qt's memory management model!
     InstanceView* view = nullptr;
     InstanceProxyModel* proxymodel = nullptr;
-    QToolButton* newsLabel = nullptr;
-    QLabel* m_statusLeft = nullptr;
-    QLabel* m_statusCenter = nullptr;
-    QToolButton* m_changeIconButton = nullptr;
-    QAction* m_instanceToolBarTopSeparator = nullptr;
-    QAction* m_instanceInfoWidget = nullptr;
-    QAction* m_catSeparator = nullptr;
-    EditableLabel* m_nameLabel = nullptr;
-    QToolButton* helpMenuButton = nullptr;
+    LibrarySidebar* m_sidebar = nullptr;
+    InstanceDetailsPanel* m_details = nullptr;
+    AppBar* m_appBar = nullptr;
+    QLineEdit* m_search = nullptr;
+    QActionGroup* m_sortActions = nullptr;
+    FlatButton* m_sidebarButton = nullptr;
+    FlatButton* m_sortButton = nullptr;
+    FlatButton* m_detailsButton = nullptr;
+    bool m_forceSidebar = false;
+    bool m_forceDetails = false;
+    FlatButton* m_newButton = nullptr;
+    FlatButton* m_catButton = nullptr;
+    bool m_summaryPending = false;
+    QMenu* m_launchMenu = nullptr;
+    QMenu* m_accountMenu = nullptr;
+    /// writes the selection to the settings and loads components, once the selection has settled
+    QTimer m_selectionTimer;
     KonamiCode* secretEventFilter = nullptr;
 
     unique_qobject_ptr<NewsChecker> m_newsChecker;
 
-    MinecraftInstance* m_selectedInstance = nullptr;
+    QPointer<MinecraftInstance> m_selectedInstance;
+    QString m_selectedId;
     QString m_currentInstIcon;
 
     // managed by the application object

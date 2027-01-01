@@ -72,7 +72,10 @@ bool shouldStopOnConsoleOverflow(SettingsObject* settings)
 }
 
 BaseInstance::BaseInstance(SettingsObject* globalSettings, std::unique_ptr<SettingsObject> settings, QString rootDir)
-    : m_rootDir(std::move(rootDir)), m_settings(std::move(settings)), m_globalSettings(globalSettings)
+    : m_rootDir(std::move(rootDir))
+    , m_id(QFileInfo(m_rootDir).fileName())
+    , m_settings(std::move(settings))
+    , m_globalSettings(globalSettings)
 {
     m_settings->registerSetting("name", "Unnamed Instance");
     m_settings->registerSetting("iconKey", "default");
@@ -229,6 +232,7 @@ void BaseInstance::setManagedPack(const QString& type,
                                   const QString& versionId,
                                   const QString& version)
 {
+    const SettingsObject::Lock lock(m_settings.get());
     m_settings->set("ManagedPack", true);
     m_settings->set("ManagedPackType", type);
     m_settings->set("ManagedPackID", id);
@@ -304,7 +308,7 @@ BaseInstance::Status BaseInstance::currentStatus() const
 
 QString BaseInstance::id() const
 {
-    return QFileInfo(instanceRoot()).fileName();
+    return m_id;
 }
 
 void BaseInstance::regenerateUuid()
@@ -344,8 +348,11 @@ void BaseInstance::setMinecraftRunning(bool running)
 
         qint64 secondsPlayed = m_timeStarted.secsTo(timeEnded);
         qint64 current = settings()->get("totalTimePlayed").toLongLong();
-        settings()->set("totalTimePlayed", current + secondsPlayed);
-        settings()->set("lastTimePlayed", secondsPlayed);
+        {
+            const SettingsObject::Lock lock(settings());
+            settings()->set("totalTimePlayed", current + secondsPlayed);
+            settings()->set("lastTimePlayed", secondsPlayed);
+        }
 
         emit propertiesChanged();
     }

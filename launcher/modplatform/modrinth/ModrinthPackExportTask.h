@@ -36,7 +36,8 @@ class ModrinthPackExportTask : public Task {
                            bool optionalFiles,
                            MinecraftInstance* instance,
                            const QString& output,
-                           MMCZip::FilterFileFunction filter);
+                           MMCZip::FilterFileFunction filter,
+                           MMCZip::FilterFileFunction directoryFilter);
 
    protected:
     void executeTask() override;
@@ -59,6 +60,7 @@ class ModrinthPackExportTask : public Task {
     const QDir gameRoot;
     const QString output;
     const MMCZip::FilterFileFunction filter;
+    const MMCZip::FilterFileFunction directoryFilter;
 
     QFileInfoList files;
     QMap<QString, QString> pendingHashes;

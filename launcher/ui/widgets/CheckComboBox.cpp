@@ -50,10 +50,14 @@ class CheckComboModel : public QIdentityProxyModel {
     {
         if (role == Qt::CheckStateRole) {
             auto txt = QIdentityProxyModel::data(index, Qt::DisplayRole).toString();
-            if (m_checked.contains(txt)) {
-                m_checked.removeOne(txt);
-            } else {
+            const bool checked = value.toInt() == Qt::Checked;
+            if (checked == m_checked.contains(txt)) {
+                return true;
+            }
+            if (checked) {
                 m_checked.push_back(txt);
+            } else {
+                m_checked.removeOne(txt);
             }
             emit dataChanged(index, index);
             emit checkStateChanged();

@@ -14,6 +14,11 @@ QString GetSkinStep::describe()
 
 void GetSkinStep::perform()
 {
+    if (!m_data->minecraftProfile.skin.data.isEmpty()) {
+        emit finished(AccountTaskState::STATE_WORKING, tr("The skin hasn't changed"));
+        return;
+    }
+
     QUrl url(m_data->minecraftProfile.skin.url);
 
     auto [request, response] = Net::Request::makeByteArray(url);

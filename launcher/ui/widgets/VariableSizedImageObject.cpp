@@ -23,7 +23,11 @@
 #include <QImageReader>
 #include <QMovie>
 #include <QPainter>
+#include <QTextCursor>
 #include <QTextObject>
+#include <QTimer>
+#include <QtConcurrentRun>
+#include <QFutureWatcher>
 #include <memory>
 
 #include "Application.h"
@@ -31,7 +35,15 @@
 #include "net/ApiRequest.h"
 #include "net/NetJob.h"
 
-enum FormatProperties { ImageData = QTextFormat::UserProperty + 1 };
+enum FormatProperties {
+    ImageData = QTextFormat::UserProperty + 1,
+    ImageSize,  ///< the image itself is smaller if it was too large to be shown completely
+};
+
+namespace {
+/// Larger than any description will ever be shown, even on displays with a high resolution
+constexpr int s_maxWidth = 2400;
+}  // namespace
 
 VariableSizedImageObject::~VariableSizedImageObject()
 {
@@ -42,8 +54,7 @@ QSizeF VariableSizedImageObject::intrinsicSize(QTextDocument* doc, int posInDocu
 {
     Q_UNUSED(posInDocument);
 
-    auto image = qvariant_cast<QImage>(format.property(ImageData));
-    auto size = image.size();
+    auto size = format.property(ImageSize).toSize();
     if (size.isEmpty())  // can't resize an empty image
         return { size };
 
@@ -121,12 +132,29 @@ void VariableSizedImageObject::drawObject(QPainter* painter,
         return;
     }
 
-    painter->drawImage(rect, image);
+    // Scaling takes a while, so remember the result for the next time
+    const qreal ratio = painter->device()->devicePixelRatio();
+    const QSize target = (rect.size() * ratio).toSize();
+    if (image.isNull() || target.isEmpty()) {
+        return;
+    }
+    auto* scaled = m_scaledImages.object(image.cacheKey());
+    if (!scaled || scaled->size() != target) {
+        scaled = new QPixmap(QPixmap::fromImage(image.size() == target ? image : image.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation)));
+        if (!m_scaledImages.insert(image.cacheKey(), scaled, qMax(1, target.width() * target.height() / 256))) {
+            painter->drawImage(rect, image);
+            return;
+        }
+    }
+    painter->drawPixmap(rect, *scaled, scaled->rect());
 }
 
 void VariableSizedImageObject::flush()
 {
     m_fetching_images.clear();
+    m_loadedImages.clear();
+    m_scaledImages.clear();
+    m_generation++;
 
     for (const auto& animated : std::as_const(m_animatedImages)) {
         delete animated.movie;
@@ -144,6 +172,7 @@ void VariableSizedImageObject::parseImage(QTextDocument* doc, std::shared_ptr<Im
 
     image_char_format.setObjectType(QTextFormat::ImageObject);
     image_char_format.setProperty(ImageData, meta->image);
+    image_char_format.setProperty(ImageSize, meta->originalSize);
     image_char_format.setProperty(QTextFormat::ImageName, meta->url.toDisplayString());
     image_char_format.setProperty(QTextFormat::ImageWidth, meta->width);
     image_char_format.setProperty(QTextFormat::ImageHeight, meta->height);
@@ -168,42 +197,71 @@ void VariableSizedImageObject::loadImage(QTextDocument* doc, std::shared_ptr<Ima
 
     auto full_entry_path = entry->getFullPath();
     auto source_url = meta->url;
-    auto loadImage = [this, doc, full_entry_path, source_url, meta](const QImage& image) {
-        doc->addResource(QTextDocument::ImageResource, source_url, image);
+    const int generation = m_generation;
+    connect(job, &NetJob::succeeded, this, [this, doc, full_entry_path, source_url, meta, generation] {
+        qDebug() << "Loaded resource at:" << full_entry_path;
+        // If we flushed, don't proceed.
+        if (generation != m_generation)
+            return;
 
-        meta->image = image;
-        parseImage(doc, meta);
+        loadAnimation(doc, source_url.toDisplayString(), full_entry_path);
+
+        // Decoding a large image takes longer than a frame
+        auto* watcher = new QFutureWatcher<std::pair<QImage, QSize>>(this);
+        connect(watcher, &QFutureWatcherBase::finished, this, [this, doc, meta, generation, watcher] {
+            watcher->deleteLater();
+            if (generation == m_generation) {
+                std::tie(meta->image, meta->originalSize) = watcher->result();
+                imageLoaded(doc, meta);
+            }
+        });
+        watcher->setFuture(QtConcurrent::run([full_entry_path]() -> std::pair<QImage, QSize> {
+            QImage image(full_entry_path);
+            const QSize size = image.size();
+            if (size.width() > s_maxWidth) {
+                image = image.scaledToWidth(s_maxWidth, Qt::SmoothTransformation);
+            }
+            return { image, size };
+        }));
+    });
+    connect(job, &NetJob::failed, this, [this, doc, full_entry_path, meta, generation](QString reason) {
+        qWarning() << "Failed resource at:" << full_entry_path << "because:" << reason;
+        // If we flushed, don't proceed.
+        if (generation == m_generation)
+            imageLoaded(doc, meta);
+    });
+    connect(job, &NetJob::finished, job, &NetJob::deleteLater);
+
+    job->start();
+}
+
+void VariableSizedImageObject::imageLoaded(QTextDocument* doc, std::shared_ptr<ImageMetadata> meta)
+{
+    m_loadedImages.append(std::move(meta));
+    if (m_loadedImages.size() > 1) {
+        return;  // already waiting
+    }
+    // Every change means a new layout for all of the text, so apply the ones that are ready at about the same time together
+    QTimer::singleShot(30, this, [this, doc, generation = m_generation] {
+        if (generation != m_generation) {
+            return;
+        }
+        QTextCursor edit(doc);
+        edit.beginEditBlock();
+        for (const auto& loaded : std::as_const(m_loadedImages)) {
+            doc->addResource(QTextDocument::ImageResource, loaded->url, loaded->image);
+            parseImage(doc, loaded);
+            m_fetching_images.remove(loaded->url);
+        }
+        edit.endEditBlock();
+        m_loadedImages.clear();
 
         // This size hack is needed to prevent the content from being laid out in an area smaller
         // than the total width available (weird).
         auto size = doc->pageSize();
         doc->adjustSize();
         doc->setPageSize(size);
-
-        m_fetching_images.remove(source_url);
-    };
-    connect(job, &NetJob::succeeded, this, [this, doc, full_entry_path, source_url, loadImage] {
-        qDebug() << "Loaded resource at:" << full_entry_path;
-        // If we flushed, don't proceed.
-        if (!m_fetching_images.contains(source_url))
-            return;
-
-        loadAnimation(doc, source_url.toDisplayString(), full_entry_path);
-
-        QImage image(full_entry_path);
-        loadImage(image);
     });
-    connect(job, &NetJob::failed, this, [this, full_entry_path, source_url, loadImage](QString reason) {
-        qWarning() << "Failed resource at:" << full_entry_path << "because:" << reason;
-        // If we flushed, don't proceed.
-        if (!m_fetching_images.contains(source_url))
-            return;
-
-        loadImage(QImage());
-    });
-    connect(job, &NetJob::finished, job, &NetJob::deleteLater);
-
-    job->start();
 }
 
 void VariableSizedImageObject::loadAnimation(QTextDocument* doc, const QString& imageName, const QString& path)

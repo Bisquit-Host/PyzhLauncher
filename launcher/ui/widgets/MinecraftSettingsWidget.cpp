@@ -39,7 +39,10 @@
 #include "modplatform/ModIndex.h"
 #include "ui_MinecraftSettingsWidget.h"
 
+#include <QButtonGroup>
 #include <QFileDialog>
+#include <QGridLayout>
+#include <QLabel>
 #include "Application.h"
 #include "BuildConfig.h"
 #include "Json.h"
@@ -48,6 +51,7 @@
 #include "minecraft/WorldList.h"
 #include "minecraft/auth/AccountList.h"
 #include "settings/Setting.h"
+#include "ui/widgets/SettingsForm.h"
 
 MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QWidget* parent)
     : QWidget(parent), m_instance(instance), m_ui(new Ui::MinecraftSettingsWidget)
@@ -66,7 +70,10 @@ MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QW
         m_ui->latestMCVersionGroupBox->hide();
     } else {
         m_javaSettings = new JavaSettingsWidget(m_instance, this);
-        m_ui->javaScrollArea->setWidget(m_javaSettings);
+        // it scrolls on its own
+        m_ui->javaPage->layout()->replaceWidget(m_ui->javaScrollArea, m_javaSettings);
+        m_ui->javaPage->layout()->setContentsMargins(0, 0, 0, 0);
+        m_ui->javaScrollArea->hide();
 
         m_ui->showGameTime->setText(tr("Show time &playing this instance"));
         m_ui->recordGameTime->setText(tr("&Record time playing this instance"));
@@ -96,7 +103,6 @@ MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QW
             m_ui->worldJoinButton->hide();
             m_ui->serverJoinAddressButton->setChecked(true);
             m_ui->serverJoinAddress->setEnabled(true);
-            m_ui->serverJoinAddressButton->setStyleSheet("QRadioButton::indicator { width: 0px; height: 0px; }");
         }
 
         connect(m_ui->openGlobalSettingsButton, &QCommandLinkButton::clicked, this, &MinecraftSettingsWidget::openGlobalSettings);
@@ -112,8 +118,9 @@ MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QW
         connect(m_ui->dataPacksPathEdit, &QLineEdit::editingFinished, this, &MinecraftSettingsWidget::saveDataPacksPath);
         connect(m_ui->dataPacksPathBrowse, &QPushButton::clicked, this, &MinecraftSettingsWidget::selectDataPacksFolder);
 
-        auto* loaderGrid = qobject_cast<QGridLayout*>(m_ui->loaderGroup->layout());
-        Q_ASSERT(loaderGrid != nullptr);
+        m_loaders = new QWidget(this);
+        auto* loaderGrid = new QGridLayout(m_loaders);
+        loaderGrid->setContentsMargins(0, 0, 0, 0);
 
         int loaderRow = 0;
         int loaderCol = 0;
@@ -123,7 +130,7 @@ MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QW
                 continue;
             }
 
-            auto* checkBox = new QCheckBox(loader.displayName(), m_ui->loaderGroup);
+            auto* checkBox = new QCheckBox(loader.displayName(), m_loaders);
             if (const auto icon = loader.icon(); icon.has_value()) {
                 checkBox->setIcon(QIcon::fromTheme(icon.value()));
             }
@@ -169,7 +176,91 @@ MinecraftSettingsWidget::MinecraftSettingsWidget(MinecraftInstance* instance, QW
     connect(m_ui->useNativeGLFWCheck, &QAbstractButton::toggled, m_ui->lineEditGLFWPath, &QWidget::setEnabled);
     connect(m_ui->useNativeSDLCheck, &QAbstractButton::toggled, m_ui->lineEditSDLPath, &QWidget::setEnabled);
 
+    createForms();
     loadSettings();
+}
+
+void MinecraftSettingsWidget::createForms()
+{
+    setProperty("fullBleed", true);
+    layout()->setContentsMargins(0, 0, 0, 0);
+    m_ui->openGlobalSettingsButton->hide();
+
+    auto* form = new SettingsForm(m_ui->generalPage);
+    SettingsSection* section = nullptr;
+    if (m_instance != nullptr) {
+        auto* hint = new QLabel(this);
+        hint->setAlignment(Qt::AlignCenter);
+        hint->setForegroundRole(QPalette::PlaceholderText);
+        hint->setText(tr("Turn on a section to use different settings for this instance. <a href=\"global\">Open Global Settings</a>"));
+        connect(hint, &QLabel::linkActivated, this, &MinecraftSettingsWidget::openGlobalSettings);
+        form->addWidget(hint);
+    }
+
+    section = form->addSection(m_ui->windowSizeGroupBox);
+    section->addSwitch(m_ui->maximizedCheckBox);
+    section->addRow(m_ui->labelWindowWidth, { m_ui->windowWidthSpinBox, m_ui->label, m_ui->windowHeightSpinBox });
+    section->addSwitch(m_ui->closeAfterLaunchCheck);
+    section->addSwitch(m_ui->quitAfterGameStopCheck);
+    section->addNote(m_ui->maximizedWarning);
+
+    section = form->addSection(m_ui->consoleSettingsBox);
+    section->addSwitch(m_ui->showConsoleCheck);
+    section->addSwitch(m_ui->showConsoleErrorCheck);
+    section->addSwitch(m_ui->autoCloseConsoleCheck);
+
+    section = form->addSection(m_ui->gameTimeGroupBox);
+    section->addSwitch(m_ui->showGameTime);
+    section->addSwitch(m_ui->recordGameTime);
+    section->addSwitch(m_ui->countGameTime);
+    section->addSwitch(m_ui->showGlobalGameTime);
+    section->addSwitch(m_ui->showGameTimeWithoutDays);
+
+    if (m_instance != nullptr) {
+        section = form->addSection(m_ui->serverJoinGroupBox);
+        // these used to exclude each other by having the same parent
+        auto* joinTarget = new QButtonGroup(this);
+        joinTarget->addButton(m_ui->serverJoinAddressButton);
+        joinTarget->addButton(m_ui->worldJoinButton);
+        if (m_quickPlaySingleplayer) {
+            section->addChoice(new QLabel(tr("Join"), this), joinTarget);
+        }
+        section->addRow(m_ui->serverJoinAddressButton, { m_ui->serverJoinAddress });
+        section->addRow(m_ui->worldJoinButton, { m_ui->worldsCb });
+
+        section = form->addSection(m_ui->instanceAccountGroupBox);
+        section->addRow(m_ui->instanceAccountNameLabel, { m_ui->instanceAccountSelector });
+
+        section = form->addSection(m_ui->latestMCVersionGroupBox);
+        section->addChoice(new QLabel(tr("Version type"), this), m_ui->latestVersionModeGroup);
+
+        section = form->addSection(m_ui->globalDataPacksGroupBox);
+        section->addRow(m_ui->label_4, { m_ui->dataPacksPathEdit, m_ui->dataPacksPathBrowse });
+        section->addNote(m_ui->label_3);
+
+        section = form->addSection(m_ui->loaderGroup);
+        section->addWide(nullptr, m_loaders);
+    }
+
+    form = new SettingsForm(m_ui->tweaksPage);
+    section = form->addSection(m_ui->legacySettingsGroupBox);
+    section->addSwitch(m_ui->onlineFixes);
+    section = form->addSection(m_ui->perfomanceGroupBox);
+    section->addSwitch(m_ui->enableFeralGamemodeCheck);
+    section->addSwitch(m_ui->enableMangoHud);
+    section->addSwitch(m_ui->useDiscreteGpuCheck);
+    section->addSwitch(m_ui->useZink);
+    section = form->addSection(m_ui->nativeWorkaroundsGroupBox);
+    section->addSwitch(m_ui->useNativeGLFWCheck);
+    section->addRow(m_ui->labelGLFWPath, { m_ui->lineEditGLFWPath });
+    section->addSwitch(m_ui->useNativeOpenALCheck);
+    section->addRow(m_ui->labelOpenALPath, { m_ui->lineEditOpenALPath });
+    section->addSwitch(m_ui->useNativeSDLCheck);
+    section->addRow(m_ui->labelSDLPath, { m_ui->lineEditSDLPath });
+
+    for (auto* page : { m_ui->customCommandsPage, m_ui->environmentVariablesPage }) {
+        page->layout()->setContentsMargins(0, 0, 0, 0);
+    }
 }
 
 MinecraftSettingsWidget::~MinecraftSettingsWidget()

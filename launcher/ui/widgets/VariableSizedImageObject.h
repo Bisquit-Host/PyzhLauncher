@@ -18,7 +18,9 @@
 
 #pragma once
 
+#include <QCache>
 #include <QHash>
+#include <QImage>
 #include <QObject>
 #include <QRectF>
 #include <QString>
@@ -43,8 +45,9 @@ class VariableSizedImageObject final : public QObject, public QTextObjectInterfa
         int posInDocument;
         QUrl url;
         QImage image;
-        int width;
-        int height;
+        QSize originalSize{ 0, 0 };
+        int width = 0;
+        int height = 0;
     };
 
    public:
@@ -74,6 +77,9 @@ class VariableSizedImageObject final : public QObject, public QTextObjectInterfa
      */
     void loadImage(QTextDocument* doc, std::shared_ptr<ImageMetadata> meta);
 
+    /** Adds the image to the document together with others that were loaded in the meantime. */
+    void imageLoaded(QTextDocument* doc, std::shared_ptr<ImageMetadata> meta);
+
     void loadAnimation(QTextDocument* doc, const QString& imageName, const QString& path);
 
    private:
@@ -86,4 +92,8 @@ class VariableSizedImageObject final : public QObject, public QTextObjectInterfa
 
     QSet<QUrl> m_fetching_images;
     QHash<QString, AnimatedImage> m_animatedImages;
+    QList<std::shared_ptr<ImageMetadata>> m_loadedImages;
+    /// By the cache key of the original, the cost is in KiB
+    QCache<qint64, QPixmap> m_scaledImages{ 128 * 1024 };
+    int m_generation = 0;  ///< changes with the content of the document
 };

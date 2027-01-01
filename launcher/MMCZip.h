@@ -101,7 +101,12 @@ Result<> extractFile(QString fileCompressed, QString file, QString dir);
  * \param subDir subdirectory, should be nullptr for first invocation
  * \param files resulting list of QFileInfo
  * \param excludeFilter function to excludeFilter which files shouldn't be included (returning true means to excude)
+ * \param excludeDirectory function that returns true for directories where nothing should be included
  * \return true for success or false for failure
  */
-bool collectFileListRecursively(const QString& rootDir, const QString& subDir, QFileInfoList* files, FilterFileFunction excludeFilter);
+bool collectFileListRecursively(const QString& rootDir,
+                                const QString& subDir,
+                                QFileInfoList* files,
+                                FilterFileFunction excludeFilter,
+                                FilterFileFunction excludeDirectory = nullptr);
 }  // namespace MMCZip

@@ -17,6 +17,8 @@
 
 #include <QCollator>
 #include <QSortFilterProxyModel>
+#include <cstdint>
+#include <optional>
 #include "modplatform/ModIndex.h"
 
 class InstanceProxyModel : public QSortFilterProxyModel {
@@ -27,6 +29,10 @@ class InstanceProxyModel : public QSortFilterProxyModel {
 
     void filterBy(QStringList mcVersions, QSet<ModLoaderType> loader = {});
     void setSearchTerm(QString searchTerm);
+    /// Only show instances of one group. An empty string means ungrouped instances, nullopt disables the filter.
+    void setGroupFilter(std::optional<QString> group);
+    const std::optional<QString>& groupFilter() const { return m_groupFilter; }
+    bool isSearching() const { return !m_searchTerm.isEmpty(); }
 
    protected:
     QVariant data(const QModelIndex& index, int role) const override;
@@ -35,9 +41,14 @@ class InstanceProxyModel : public QSortFilterProxyModel {
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override;
 
    private:
+    enum class SortMode : std::uint8_t { Name, LastLaunch, Playtime };
+    static SortMode parseSortMode(const QString& mode);
+
     QCollator m_naturalSort;
+    SortMode m_sortMode = SortMode::Name;
 
     QString m_searchTerm;
+    std::optional<QString> m_groupFilter;
     QStringList m_mcVersions;
     QSet<ModLoaderType> m_loader;
 };

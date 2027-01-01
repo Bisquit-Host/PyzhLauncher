@@ -37,6 +37,7 @@
  */
 
 #include "LauncherPage.h"
+#include "ui/widgets/SettingsForm.h"
 #include "ui_LauncherPage.h"
 
 #include <QDir>
@@ -51,34 +52,69 @@
 #include "DesktopServices.h"
 #include "Json.h"
 #include "settings/SettingsObject.h"
-#include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
 #include "updater/ExternalUpdater.h"
 
 #include <QApplication>
 #include <QProcess>
 
-// FIXME: possibly move elsewhere
-enum InstSortMode {
-    // Sort alphabetically by name.
-    Sort_Name,
-    // Sort by which instance was launched most recently.
-    Sort_LastLaunch,
-    // Sort by which instance has the most playtime.
-    Sort_Playtime,
-};
-
 LauncherPage::LauncherPage(QWidget* parent) : QWidget(parent), ui(new Ui::LauncherPage)
 {
     ui->setupUi(this);
 
-    ui->sortingModeGroup->setId(ui->sortByNameBtn, Sort_Name);
-    ui->sortingModeGroup->setId(ui->sortLastLaunchedBtn, Sort_LastLaunch);
-    ui->sortingModeGroup->setId(ui->sortByPlaytimeBtn, Sort_Playtime);
+    ui->updateSettingsBox->setHidden(!APPLICATION->updater());
+#ifdef Q_OS_MACOS
+    // it's always at the top of the screen
+    ui->preferMenuBarCheckBox->hide();
+#endif
+
+    auto* form = new SettingsForm(this);
+
+    auto* section = form->addSection(ui->userInterfaceBox);
+    section->addChoice(ui->renamingBehaviorLabel, ui->renamingBehaviorGroup);
+    section->addSwitch(ui->editInstanceOnDoubleClick);
+    section->addSwitch(ui->preferMenuBarCheckBox);
+
+    section = form->addSection(ui->updateSettingsBox);
+    section->addSwitch(ui->autoUpdateCheckBox);
+    section->addRow(ui->updateIntervalLabel, { ui->updateIntervalSpinBox });
+
+    section = form->addSection(ui->modsBox);
+    section->addRow(ui->modUpdateChannelLabel, { ui->modUpdateChannelComboBox });
+    section->addSwitch(ui->dependenciesEnableBtn);
+    section->addSwitch(ui->modpackUpdatePromptBtn);
+    section->addSwitch(ui->downloadGameFilesBtn);
+    section->addSwitch(ui->showModIncompatCheckBox);
+    section->addSwitch(ui->metadataEnableBtn);
+    section->addSwitch(ui->downloadsDirWatchRecursiveCheckBox);
+    section->addSwitch(ui->downloadsDirMoveCheckBox);
+    section->addNote(ui->metadataWarningLabel);
+
+    section = form->addSection(ui->foldersBox);
+    section->addRow(ui->labelInstDir, { ui->instDirTextBox, ui->instDirBrowseBtn });
+    section->addRow(ui->labelTemplateDir, { ui->templateDirTextBox, ui->templateDirBrowseBtn });
+    section->addRow(ui->labelIconsDir, { ui->iconsDirTextBox, ui->iconsDirBrowseBtn });
+    section->addRow(ui->labelModsDir, { ui->modsDirTextBox, ui->modsDirBrowseBtn });
+    section->addRow(ui->labelJavaDir, { ui->javaDirTextBox, ui->javaDirBrowseBtn });
+    section->addRow(ui->labelSkinsDir, { ui->skinsDirTextBox, ui->skinsDirBrowseBtn });
+    section->addRow(ui->labelDownloadsDir, { ui->downloadsDirTextBox, ui->downloadsDirBrowseBtn });
+
+    section = form->addSection(ui->additionalInstDirsGroupBox);
+    ui->additionalInstDirsList->setFixedHeight(96);
+    section->addWide(nullptr, ui->additionalInstDirsList);
+    section->addRow(nullptr, { ui->addInstDirBtn, ui->removeInstDirBtn });
+
+    section = form->addSection(ui->tasksBox);
+    section->addRow(ui->numberOfConcurrentDownloadsLabel, { ui->numberOfConcurrentDownloadsSpinBox });
+    section->addRow(ui->numberOfConcurrentTasksLabel, { ui->numberOfConcurrentTasksSpinBox });
+    section->addRow(ui->networkRetryLimitLabel, { ui->networkRetryLimitSpinBox });
+    section->addRow(ui->timeoutSecondsLabel, { ui->timeoutSecondsSpinBox });
+
+    section = form->addSection(ui->groupBox_2);
+    section->addRow(ui->lineLimitLabel, { ui->lineLimitSpinBox });
+    section->addSwitch(ui->checkStopLogging);
 
     loadSettings();
-
-    ui->updateSettingsBox->setHidden(!APPLICATION->updater());
 }
 
 LauncherPage::~LauncherPage()
@@ -265,20 +301,6 @@ void LauncherPage::applySettings()
     s->set("MoveModsFromDownloadsDir", ui->downloadsDirMoveCheckBox->isChecked());
 
     // Instance
-    auto sortMode = (InstSortMode)ui->sortingModeGroup->checkedId();
-    switch (sortMode) {
-        case Sort_LastLaunch:
-            s->set("InstSortMode", "LastLaunch");
-            break;
-        case Sort_Playtime:
-            s->set("InstSortMode", "Playtime");
-            break;
-        case Sort_Name:
-        default:
-            s->set("InstSortMode", "Name");
-            break;
-    }
-
     if (ui->askToRenameDirBtn->isChecked()) {
         s->set("InstRenamingMode", "AskEverytime");
     } else if (ui->alwaysRenameDirBtn->isChecked()) {
@@ -343,15 +365,6 @@ void LauncherPage::loadSettings()
     ui->downloadsDirMoveCheckBox->setChecked(s->get("MoveModsFromDownloadsDir").toBool());
 
     // Instance
-    QString sortMode = s->get("InstSortMode").toString();
-    if (sortMode == "LastLaunch") {
-        ui->sortLastLaunchedBtn->setChecked(true);
-    } else if (sortMode == "Playtime") {
-        ui->sortByPlaytimeBtn->setChecked(true);
-    } else {
-        ui->sortByNameBtn->setChecked(true);
-    }
-
     ui->editInstanceOnDoubleClick->setChecked(s->get("EditInstanceOnDoubleClick").toBool());
 
     QString renamingMode = s->get("InstRenamingMode").toString();

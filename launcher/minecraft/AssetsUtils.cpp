@@ -45,6 +45,8 @@
 #include "Json.h"
 
 #include "AssetsUtils.h"
+#include "settings/Setting.h"
+#include "settings/SettingsObject.h"
 #include "FileSystem.h"
 #include "net/ApiRequest.h"
 #include "net/ChecksumValidator.h"
@@ -94,6 +96,22 @@ bool loadAssetsIndexJson(const QString& assetsId, const QString& path, AssetsInd
     }
     */
 
+    // One launch needs it several times
+    static QMutex mutex;
+    static struct {
+        QString path;
+        QDateTime modified;
+        qint64 size = -1;
+        AssetsIndex index;
+    } last;
+    const QFileInfo info(path);
+    const QMutexLocker lock(&mutex);
+    if (info.exists() && last.size == info.size() && last.modified == info.lastModified() && last.path == info.absoluteFilePath()) {
+        index = last.index;
+        index.id = assetsId;
+        return true;
+    }
+
     QFile file(path);
 
     // Try to open the file and fail if we can't.
@@ -128,32 +146,16 @@ bool loadAssetsIndexJson(const QString& assetsId, const QString& path, AssetsInd
         index.mapToResources = mapToResources.toBool(false);
     }
 
-    QJsonValue objects = root.value("objects");
-    QVariantMap map = objects.toVariant().toMap();
-
-    for (QVariantMap::const_iterator iter = map.begin(); iter != map.end(); ++iter) {
-        // qDebug() << iter.key();
-
-        const auto& variant = iter.value();
-        auto nestedObjects = variant.toMap();
-
+    const auto objects = root.value("objects").toObject();
+    for (auto iter = objects.begin(); iter != objects.end(); ++iter) {
+        const auto details = iter.value().toObject();
         AssetObject object;
-
-        for (auto nestedIter = nestedObjects.begin(); nestedIter != nestedObjects.end(); ++nestedIter) {
-            // qDebug() << nested_iter.key() << nested_iter.value().toString();
-            const auto& key = nestedIter.key();
-            const auto& value = nestedIter.value();
-
-            if (key == "hash") {
-                object.hash = value.toString();
-            } else if (key == "size") {
-                object.size = value.toLongLong();
-            }
-        }
-
+        object.hash = details.value("hash").toString();
+        object.size = details.value("size").toInteger();
         index.objects.insert(iter.key(), object);
     }
 
+    last = { .path = info.absoluteFilePath(), .modified = info.lastModified(), .size = info.size(), .index = index };
     return true;
 }
 
@@ -212,6 +214,10 @@ bool reconstructAssets(const QString& assetsId, const QString& resourcesFolder)
     if (!AssetsUtils::loadAssetsIndexJson(assetsId, indexPath, index)) {
         qCritical() << "Failed to load asset index file" << indexPath << "; can't reconstruct assets!";
         return false;
+    }
+
+    if (!index.isVirtual && !index.mapToResources) {
+        return true;  // only old versions need this
     }
 
     QString targetPath;
@@ -296,17 +302,73 @@ QString AssetObject::getRelPath() const
     return hash.left(2) + "/" + hash;
 }
 
+namespace {
+/// Most assets are tiny, so nearly all of the time is spent waiting for answers. The servers support many requests in one connection.
+/// It's different for the music, there more files at once only share the same bandwidth.
+class AssetsJob : public NetJob {
+   public:
+    AssetsJob(const QString& name, int largeFiles) : NetJob(name, APPLICATION->network(), s_smallFiles), m_largeFiles(largeFiles) {}
+
+    static constexpr int s_smallFiles = 32;
+    static constexpr qint64 s_largeSize = 512 * 1024;
+
+    void addLarge(const Net::Request::Ptr& action)
+    {
+        m_large.insert(action.get());
+        addNetAction(action);
+    }
+
+   protected:
+    void executeNextSubTask() override
+    {
+        // the small ones are at the front
+        if (!m_queue.isEmpty() && m_large.contains(m_queue.head().get()) && m_doing.size() >= m_largeFiles) {
+            return;
+        }
+        NetJob::executeNextSubTask();
+    }
+
+   private:
+    QSet<const Task*> m_large;
+    int m_largeFiles;
+};
+}  // namespace
+
 NetJob::Ptr AssetsIndex::getDownloadJob() const
 {
-    auto job = makeShared<NetJob>(QObject::tr("Assets for %1").arg(id), APPLICATION->network());
-    for (auto& object : objects.values()) {
-        auto dl = object.getDownloadAction();
-        if (dl) {
-            job->addNetAction(dl);
+    const QString name = QObject::tr("Assets for %1").arg(id);
+    const auto concurrent = APPLICATION->settings()->getSetting("NumberOfConcurrentDownloads");
+    const bool chosenByUser = concurrent->get() != concurrent->defValue();
+
+    QSet<QString> known;
+    QList<Net::Request::Ptr> small;
+    QList<Net::Request::Ptr> large;
+    for (const auto& object : objects) {
+        if (known.contains(object.hash)) {
+            continue;  // some files are used more than once
+        }
+        known.insert(object.hash);
+        if (auto dl = object.getDownloadAction()) {
+            (object.size < AssetsJob::s_largeSize ? small : large).append(dl);
         }
     }
-    if (job->size() != 0) {
+    if (small.isEmpty() && large.isEmpty()) {
+        return nullptr;
+    }
+
+    if (chosenByUser) {
+        auto job = makeShared<NetJob>(name, APPLICATION->network());
+        for (const auto& action : small + large) {
+            job->addNetAction(action);
+        }
         return job;
     }
-    return nullptr;
+    auto job = makeShared<AssetsJob>(name, concurrent->get().toInt());
+    for (const auto& action : std::as_const(small)) {
+        job->addNetAction(action);
+    }
+    for (const auto& action : std::as_const(large)) {
+        job->addLarge(action);
+    }
+    return job;
 }

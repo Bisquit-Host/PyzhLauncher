@@ -59,6 +59,10 @@ auto ConcurrentTask::getStepProgress() const -> TaskStepProgressList
 void ConcurrentTask::addTask(Task::Ptr task)
 {
     m_queue.append(task);
+    if (isRunning()) {
+        // there may be fewer tasks running than possible
+        QMetaObject::invokeMethod(this, &ConcurrentTask::executeNextSubTask, Qt::QueuedConnection);
+    }
 }
 
 void ConcurrentTask::executeTask()

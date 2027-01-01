@@ -145,7 +145,8 @@ void ExportInstanceDialog::doExport()
 
     auto files = QFileInfoList();
     if (!MMCZip::collectFileListRecursively(m_instance->instanceRoot(), nullptr, &files,
-                                            std::bind(&FileIgnoreProxy::filterFile, m_proxyModel, std::placeholders::_1))) {
+                                            std::bind(&FileIgnoreProxy::filterFile, m_proxyModel, std::placeholders::_1),
+                                            std::bind(&FileIgnoreProxy::filterDirectory, m_proxyModel, std::placeholders::_1))) {
         QMessageBox::warning(this, tr("Error"), tr("Unable to export instance"));
         QDialog::done(QDialog::Rejected);
         return;

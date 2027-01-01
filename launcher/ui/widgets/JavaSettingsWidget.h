@@ -41,6 +41,7 @@
 #include "JavaCommon.h"
 
 class MinecraftInstance;
+class QGridLayout;
 class QLineEdit;
 
 namespace Ui {
@@ -72,6 +73,9 @@ class JavaSettingsWidget : public QWidget {
 
     MinecraftInstance* m_instance;
     Ui::JavaSettingsWidget* m_ui;
+    QGridLayout* m_pinnedJavaLayout = nullptr;
+    /// the paths the user already got a warning about
+    mutable QStringList m_warnedPaths;
     unique_qobject_ptr<JavaCommon::TestCheck> m_checker;
     QMap<int, QLineEdit*> m_pinnedJavaEdits;
 };

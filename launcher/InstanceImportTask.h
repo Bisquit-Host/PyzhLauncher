@@ -61,6 +61,7 @@ class InstanceImportTask : public InstanceTask {
    private slots:
     void processZipPack();
     void extractFinished();
+    void processExtractedPack();
 
    private: /* data */
     QUrl m_sourceUrl;

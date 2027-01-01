@@ -18,6 +18,8 @@ class ProjectDescriptionPage final : public QTextBrowser {
     ProjectDescriptionPage(QWidget* parent = nullptr);
 
     void setMetaEntry(QString entry);
+    /// Like setHtml(), but adjusts what can't be styled otherwise
+    void setContent(const QString& html);
 
    public slots:
     /** Flushes the current processing happening in the page.

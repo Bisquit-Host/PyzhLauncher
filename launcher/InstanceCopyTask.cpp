@@ -1,5 +1,6 @@
 #include "InstanceCopyTask.h"
 #include <QDebug>
+#include <QElapsedTimer>
 #include <QtConcurrentRun>
 #include <memory>
 #include "FileSystem.h"
@@ -39,14 +40,21 @@ void InstanceCopyTask::executeTask()
     setStatus(tr("Copying instance %1").arg(m_origInstance->name()));
 
     m_copyFuture = QtConcurrent::run(QThreadPool::globalInstance(), [this] {
+        // It's called from this thread for every single file
+        auto report = [this, done = 0, lastUpdate = QElapsedTimer()]() mutable {
+            done++;
+            if (!lastUpdate.isValid() || lastUpdate.elapsed() > 30 || done == m_progressTotal) {
+                lastUpdate.start();
+                setProgress(done, m_progressTotal);
+            }
+        };
         if (m_useClone) {
             FS::clone folderClone(m_origInstance->instanceRoot(), m_stagingPath);
             folderClone.matcher(m_matcher);
 
             folderClone(true);
             setProgress(0, folderClone.totalCloned());
-            connect(&folderClone, &FS::clone::fileCloned, this,
-                    [this](QString src, QString dst) { setProgress(m_progress + 1, m_progressTotal); });
+            connect(&folderClone, &FS::clone::fileCloned, this, report, Qt::DirectConnection);
             return folderClone();
         }
         if (m_useLinks || m_useHardLinks) {
@@ -111,7 +119,7 @@ void InstanceCopyTask::executeTask()
 
         folderCopy(true);
         setProgress(0, folderCopy.totalCopied());
-        connect(&folderCopy, &FS::copy::fileCopied, this, [this]() { setProgress(m_progress + 1, m_progressTotal); });
+        connect(&folderCopy, &FS::copy::fileCopied, this, report, Qt::DirectConnection);
         return folderCopy();
     });
     connect(&m_copyFutureWatcher, &QFutureWatcher<bool>::finished, this, &InstanceCopyTask::copyFinished);

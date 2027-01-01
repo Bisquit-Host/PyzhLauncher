@@ -38,6 +38,9 @@
 #include "FileSystem.h"
 #include <qcontainerfwd.h>
 #include <QPair>
+#include <QSet>
+#include <QThreadPool>
+#include <QtConcurrentMap>
 
 #include "BuildConfig.h"
 
@@ -388,6 +391,31 @@ bool ensureFolderPathExists(const QString& folderPathName)
     return ensureFolderPathExistsImpl(QFileInfo(folderPathName));
 }
 
+namespace {
+/// Large files don't have to be copied if the file system can share their content until one of them is changed.
+/// It's not worth it for small ones, creating the file is what takes the time then.
+bool cloneInstead([[maybe_unused]] const QString& source, [[maybe_unused]] const QString& destination)
+{
+#ifdef Q_OS_MACOS
+    const QFileInfo info(source);
+    if (info.isSymLink() || !info.isFile() || info.size() < 64 * 1024) {
+        return false;
+    }
+    // Fails if the destination exists or is on a different volume, and then it's copied as usual
+    return clonefile(QFile::encodeName(source).constData(), QFile::encodeName(destination).constData(), CLONE_NOFOLLOW) == 0;
+#else
+    return false;
+#endif
+}
+
+struct PendingFile {
+    QString src;
+    QString dst;
+    QString relativeDst;
+    std::error_code error;
+};
+}  // namespace
+
 /**
  * @brief Copies a directory and it's contents from src to dest
  * @param offset subdirectory form src to copy to dest
@@ -408,8 +436,6 @@ bool copy::operator()(const QString& offset, bool dryRun)
     auto src = PathCombine(m_src.absolutePath(), offset);
     auto dst = PathCombine(m_dst.absolutePath(), offset);
 
-    std::error_code err;
-
     fs::copy_options opt = copy_opts::none;
 
     // The default behavior is to follow symlinks
@@ -421,58 +447,96 @@ bool copy::operator()(const QString& offset, bool dryRun)
         opt |= copy_opts::overwrite_existing;
     }
 
-    // Function that'll do the actual copying
-    auto copyFile = [this, dryRun, src, dst, opt, &err](const QString& srcPath, const QString& relativeDstPath) {
+    // Called in a few threads at once
+    auto copyContent = [opt](PendingFile& file) {
+        if (!cloneInstead(file.src, file.dst)) {
+            fs::copy(StringUtils::toStdString(file.src), StringUtils::toStdString(file.dst), opt, file.error);
+        }
+    };
+
+    auto finishFile = [this](const PendingFile& file) {
+        if (file.error) {
+            qWarning() << "Failed to copy files:" << QString::fromStdString(file.error.message());
+            qDebug() << "Source file:" << file.src;
+            qDebug() << "Destination file:" << file.dst;
+            m_failedPaths.append(file.dst);
+            emit copyFailed(file.relativeDst);
+            return;
+        }
+        m_copied++;
+        emit fileCopied(file.relativeDst);
+    };
+
+    // Most of the time is spent on creating files, and not on their content. That's why it's worth it to do several at once.
+    QThreadPool pool;
+    pool.setMaxThreadCount(4);
+    QList<PendingFile> pending;
+    auto copyPending = [&pool, &pending, &copyContent, &finishFile] {
+        if (pending.size() > 1) {
+            QtConcurrent::blockingMap(&pool, pending, copyContent);
+        } else if (!pending.isEmpty()) {
+            copyContent(pending.first());
+        }
+        for (const auto& file : std::as_const(pending)) {
+            finishFile(file);
+        }
+        pending.clear();
+    };
+
+    QSet<QString> existingFolders;
+    auto createFolder = [&existingFolders](const QString& path) {
+        if (!existingFolders.contains(path) && ensureFolderPathExists(path)) {
+            existingFolders.insert(path);
+        }
+    };
+
+    // Function that'll prepare the actual copying
+    auto copyFile = [this, dryRun, src, dst, &pending, &copyPending, &finishFile, &createFolder](const QString& srcPath,
+                                                                                                 const QString& relativeDstPath) {
         if (m_matcher && (m_matcher(relativeDstPath) != m_whitelist)) {
             return;
         }
 
-        auto dstPath = PathCombine(dst, relativeDstPath);
-        if (!dryRun) {
-            auto srcStdPath = StringUtils::toStdString(srcPath);
-#ifdef Q_OS_WIN32
-            if (fs::is_symlink(srcStdPath)) {
-                auto symlinkTarget = QString(fs::read_symlink(srcStdPath).c_str());
-
-                LinkPair link = { .src = symlinkTarget, .dst = dstPath };
-                m_symlinksToCopy.append(link);
-            }
-#endif
-
-            if (fs::is_directory(srcStdPath) && !fs::is_symlink(srcStdPath)) {
-                ensureFolderPathExists(dstPath);
-            } else {
-                ensureFilePathExists(dstPath);
-            }
-#ifdef Q_OS_WIN32
-            copyFolderAttributes(src, dst, relativeDstPath);
-#endif
-
-            // don't copy directories as we loop over the individual files and copy them instead
-            // check is necessary as directories are still looped over to copy directory symlinks or empty directories
-            // and otherwise both the directories *and* the files in them will be copied which is messy and weird
-
-            // Behavior varies on OS, on windows symlink directories seem to get follow/deep copied regardless of copy_opts flags,
-            // so skip them now (don't copy them with fs::copy but with privileged FS::create_link later)
-            // On linux symlink directories get correctly copied as symlinks if the flag is set, so only skip non symlink dirs
-            bool skip = fs::is_directory(srcStdPath) && !fs::is_symlink(srcStdPath);
-#ifdef Q_OS_WIN32
-            skip = fs::is_directory(srcStdPath) || fs::is_symlink(srcStdPath);
-#endif
-            if (!skip) {
-                fs::copy(StringUtils::toStdString(srcPath), StringUtils::toStdString(dstPath), opt, err);
-            }
-        }
-        if (err) {
-            qWarning() << "Failed to copy files:" << QString::fromStdString(err.message());
-            qDebug() << "Source file:" << srcPath;
-            qDebug() << "Destination file:" << dstPath;
-            m_failedPaths.append(dstPath);
-            emit copyFailed(relativeDstPath);
+        PendingFile file{ .src = srcPath, .dst = PathCombine(dst, relativeDstPath), .relativeDst = relativeDstPath, .error = {} };
+        if (dryRun) {
+            finishFile(file);
             return;
         }
-        m_copied++;
-        emit fileCopied(relativeDstPath);
+        auto srcStdPath = StringUtils::toStdString(srcPath);
+#ifdef Q_OS_WIN32
+        if (fs::is_symlink(srcStdPath)) {
+            auto symlinkTarget = QString(fs::read_symlink(srcStdPath).c_str());
+
+            LinkPair link = { .src = symlinkTarget, .dst = file.dst };
+            m_symlinksToCopy.append(link);
+        }
+#endif
+
+        const bool isFolder = fs::is_directory(srcStdPath) && !fs::is_symlink(srcStdPath);
+        createFolder(isFolder ? file.dst : QFileInfo(file.dst).path());
+#ifdef Q_OS_WIN32
+        copyFolderAttributes(src, dst, relativeDstPath);
+#endif
+
+        // don't copy directories as we loop over the individual files and copy them instead
+        // check is necessary as directories are still looped over to copy directory symlinks or empty directories
+        // and otherwise both the directories *and* the files in them will be copied which is messy and weird
+
+        // Behavior varies on OS, on windows symlink directories seem to get follow/deep copied regardless of copy_opts flags,
+        // so skip them now (don't copy them with fs::copy but with privileged FS::create_link later)
+        // On linux symlink directories get correctly copied as symlinks if the flag is set, so only skip non symlink dirs
+        bool skip = isFolder;
+#ifdef Q_OS_WIN32
+        skip = fs::is_directory(srcStdPath) || fs::is_symlink(srcStdPath);
+#endif
+        if (skip) {
+            finishFile(file);
+            return;
+        }
+        pending.append(file);
+        if (pending.size() >= 128) {
+            copyPending();
+        }
     };
 
     // We can't use copy_opts::recursive because we need to take into account the
@@ -486,9 +550,21 @@ bool copy::operator()(const QString& offset, bool dryRun)
         filters |= QDirListing::IteratorFlag::FilesOnly;
     }
 
-    for (const auto& entry : QDirListing(src, filters)) {
-        auto srcPath = entry.absoluteFilePath();
-        auto relativePath = srcDir.relativeFilePath(srcPath);
+    // a dry run has found out already what there is to do
+    const bool planned = !dryRun && m_plannedOffset == offset && !m_plan.isEmpty();
+    if (!planned) {
+        m_plan.clear();
+        for (const auto& entry : QDirListing(src, filters)) {
+            const auto srcPath = entry.absoluteFilePath();
+            m_plan.append({ .src = srcPath, .dst = srcDir.relativeFilePath(srcPath) });
+        }
+    }
+    m_plannedOffset = offset;
+    const auto plan = m_plan;
+    if (!dryRun) {
+        m_plan.clear();
+    }
+    for (const auto& [srcPath, relativePath] : plan) {
         copyFile(srcPath, relativePath);
     }
 
@@ -496,6 +572,7 @@ bool copy::operator()(const QString& offset, bool dryRun)
     if (!fs::is_directory(StringUtils::toStdString(src))) {
         copyFile(src, "");
     }
+    copyPending();
 
     bool thereWereErrors = false;
 #ifdef Q_OS_WIN32
@@ -512,7 +589,7 @@ bool copy::operator()(const QString& offset, bool dryRun)
     }
 #endif
 
-    return err.value() == 0 && !thereWereErrors;
+    return m_failedPaths.isEmpty() && !thereWereErrors;
 }
 
 /// qDebug print support for the LinkPair struct
@@ -1289,6 +1366,44 @@ bool overrideFolder(const QString& overwrittenPath, const QString& overridePath)
     }
 
     return err.value() == 0;
+}
+
+bool moveIntoFolder(const QString& destination, const QString& source)
+{
+    if (!QFileInfo::exists(destination) && !QFileInfo(destination).isSymLink()) {
+        return move(source, destination);  // nothing to merge
+    }
+    if (!QFileInfo(destination).isDir()) {
+        qCritical() << "Can't move the content of" << source << "to" << destination << "because that's not a folder";
+        return false;
+    }
+
+    bool success = true;
+    const auto entries = QDir(source).entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot, QDir::NoSort);
+    for (const auto& entry : entries) {
+        const QString target = PathCombine(destination, entry.fileName());
+        if (entry.isDir() && !entry.isSymLink()) {
+            success = moveIntoFolder(target, entry.absoluteFilePath()) && success;
+            continue;
+        }
+        // Replaces the old file in one step, so there's always a complete one
+        std::error_code err;
+        fs::rename(StringUtils::toStdString(entry.absoluteFilePath()), StringUtils::toStdString(target), err);
+        if (err) {
+            // probably a different volume
+            err.clear();
+            fs::copy(StringUtils::toStdString(entry.absoluteFilePath()), StringUtils::toStdString(target),
+                     fs::copy_options::overwrite_existing | fs::copy_options::copy_symlinks, err);
+            if (err) {
+                qCritical() << "Failed to replace" << target << "reason:" << QString::fromStdString(err.message());
+                success = false;
+                continue;
+            }
+            QFile::remove(entry.absoluteFilePath());
+        }
+    }
+    QDir().rmdir(source);  // only works if it's empty
+    return success;
 }
 
 QString getFilesystemTypeName(FilesystemType type)

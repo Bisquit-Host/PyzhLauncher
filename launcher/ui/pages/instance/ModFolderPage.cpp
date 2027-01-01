@@ -85,22 +85,23 @@ ModFolderPage::ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWi
 
     auto* updateMenu = new QMenu(this);
 
-    auto* update = updateMenu->addAction(tr("Check for Updates"));
-    connect(update, &QAction::triggered, this, [this] { updateMods(); });
+    // the button itself uses the release types from the settings
+    updateMenu->addSection(tr("Check for updates to"));
 
-    auto* updateReleasesOnly = updateMenu->addAction(tr("Check for Updates (Release only)"));
+    auto* updateReleasesOnly = updateMenu->addAction(tr("Releases only"));
     connect(updateReleasesOnly, &QAction::triggered, this, [this] { updateMods(false, { ModPlatform::IndexedVersionType::Release }); });
 
-    auto* updateIncludeBetas = updateMenu->addAction(tr("Check for Updates (Release and Beta)"));
+    auto* updateIncludeBetas = updateMenu->addAction(tr("Releases and betas"));
     connect(updateIncludeBetas, &QAction::triggered, this,
             [this] { updateMods(false, { ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta }); });
 
-    auto* updateIncludeAlphas = updateMenu->addAction(tr("Check for Updates (Release, Beta and Alpha)"));
+    auto* updateIncludeAlphas = updateMenu->addAction(tr("Releases, betas and alphas"));
     connect(updateIncludeAlphas, &QAction::triggered, this, [this] {
         updateMods(false, { ModPlatform::IndexedVersionType::Release, ModPlatform::IndexedVersionType::Beta,
                             ModPlatform::IndexedVersionType::Alpha });
     });
 
+    updateMenu->addSeparator();
     updateMenu->addAction(m_ui->actionVerifyItemDependencies);
     connect(m_ui->actionVerifyItemDependencies, &QAction::triggered, this, [this] { updateMods(true); });
 
@@ -127,6 +128,7 @@ ModFolderPage::ModFolderPage(MinecraftInstance* inst, ModFolderModel* model, QWi
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionViewFolder, m_ui->actionViewConfigs);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+    m_ui->actionsToolbar->setPrimaryActions({ m_ui->actionDownloadItem, m_ui->actionUpdateItem, m_ui->actionAddItem });
 }
 
 bool ModFolderPage::shouldDisplay() const
@@ -219,6 +221,8 @@ void ModFolderPage::downloadDialogFinished(int result)
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 
@@ -296,6 +300,8 @@ void ModFolderPage::updateMods(bool includeDeps, std::vector<ModPlatform::Indexe
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 

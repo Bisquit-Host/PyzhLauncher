@@ -25,8 +25,8 @@
   </property>
   <layout class="QVBoxLayout" name="verticalLayout">
    <item>
-    <layout class="QGridLayout" name="gridLayout_2">
-     <item row="2" column="1">
+    <layout class="QGridLayout" name="gridLayout_2" columnstretch="0,0,1,0,1">
+     <item row="1" column="3">
       <widget class="QLabel" name="instDirLabel">
        <property name="text">
         <string>&amp;Location:</string>
@@ -36,7 +36,7 @@
        </property>
       </widget>
      </item>
-     <item row="2" column="2">
+     <item row="1" column="4">
       <widget class="QComboBox" name="instDirBox"/>
      </item>
      <item row="1" column="2">
@@ -56,7 +56,7 @@
        </property>
       </widget>
      </item>
-     <item row="0" column="2">
+     <item row="0" column="2" colspan="3">
       <widget class="QLineEdit" name="instNameTextBox">
        <property name="maxLength">
         <number>128</number>
@@ -73,24 +73,17 @@
        </property>
       </widget>
      </item>
-     <item row="0" column="0" rowspan="3">
+     <item row="0" column="0" rowspan="2">
       <widget class="QToolButton" name="iconButton">
        <property name="iconSize">
         <size>
-         <width>80</width>
-         <height>80</height>
+         <width>56</width>
+         <height>56</height>
         </size>
        </property>
       </widget>
      </item>
     </layout>
-   </item>
-   <item>
-    <widget class="Line" name="line">
-     <property name="orientation">
-      <enum>Qt::Orientation::Horizontal</enum>
-     </property>
-    </widget>
    </item>
   </layout>
  </widget>

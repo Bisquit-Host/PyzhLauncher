@@ -302,6 +302,7 @@ class BaseInstance : public QObject {
 
    protected: /* data */
     QString m_rootDir;
+    QString m_id;
     std::unique_ptr<SettingsObject> m_settings;
     // InstanceFlags m_flags;
     bool m_isRunning = false;

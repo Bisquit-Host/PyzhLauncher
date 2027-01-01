@@ -41,10 +41,11 @@
 
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
 #include "ui/widgets/ModFilterWidget.h"
-#include "ui/widgets/ProgressWidget.h"
 
 #include <QTimer>
 #include <QWidget>
+
+class PackBrowser;
 
 namespace Ui {
 class ModrinthPage;
@@ -62,7 +63,7 @@ class ModrinthPage : public QWidget, public ModpackProviderBasePage {
     ~ModrinthPage() override;
 
     QString displayName() const override { return tr("Modrinth"); }
-    QIcon icon() const override { return QIcon::fromTheme("modrinth"); }
+    QIcon icon() const override { return QIcon::fromTheme("brand-modrinth"); }
     QString id() const override { return "modrinth"; }
     QString helpPage() const override { return "Modrinth-platform"; }
 
@@ -95,7 +96,7 @@ class ModrinthPage : public QWidget, public ModpackProviderBasePage {
     ModPlatform::IndexedPack::Ptr m_current;
     QString m_selectedVersion;
 
-    ProgressWidget m_fetchProgress;
+    PackBrowser* m_browser = nullptr;
 
     // Used to do instant searching with a delay to cache quick changes
     QTimer m_searchTimer;

@@ -29,6 +29,8 @@ void PrintServers::executeTask()
     for (QString server : m_servers) {
         QHostInfo::lookupHost(server, this, &PrintServers::resolveServer);
     }
+    // It's only for the log, so there's no reason to wait for it
+    emitSucceeded();
 }
 
 void PrintServers::resolveServer(const QHostInfo& host_info)
@@ -55,7 +57,6 @@ void PrintServers::resolveServer(const QHostInfo& host_info)
         for (QString serv : m_servers) {
             emit logLine(m_server_to_address.value(serv), MessageLevel::Launcher);
         }
-        emitSucceeded();
     }
 }
 

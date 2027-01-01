@@ -26,12 +26,38 @@ using namespace Qt::Literals::StringLiterals;
 
 void LogParser::appendLine(QAnyStringView data)
 {
-    if (!m_partialData.isEmpty()) {
-        m_buffer = QString(m_partialData);
-        m_buffer.append("\n");
-        m_partialData.clear();
+    if (m_partial) {
+        m_buffer.append('\n');
+        m_partial = false;
     }
     m_buffer.append(data.toString());
+}
+
+void LogParser::setBuffer(QString buffer)
+{
+    m_buffer = std::move(buffer);
+    m_searched = 0;
+    m_hasEnd = false;
+}
+
+QString LogParser::takePartial()
+{
+    m_partial = false;
+    auto text = std::move(m_buffer);
+    setBuffer({});
+    return text;
+}
+
+/// Events can have thousands of lines, so don't parse all of it again for every line that's added
+bool LogParser::mayBeComplete()
+{
+    static constexpr auto end = "</log4j:Event"_L1;
+    if (!m_hasEnd) {
+        const auto from = qMax<qsizetype>(0, m_searched - end.size());
+        m_hasEnd = m_buffer.indexOf(end, from, Qt::CaseInsensitive) != -1 || m_buffer.indexOf("/>"_L1, from) != -1;
+        m_searched = m_buffer.size();
+    }
+    return m_hasEnd;
 }
 
 std::optional<LogParser::Error> LogParser::getError()
@@ -118,8 +144,19 @@ std::optional<LogParser::ParsedItem> LogParser::parseNext()
 
     if (m_buffer.trimmed().isEmpty()) {
         auto text = QString(m_buffer);
-        m_buffer.clear();
+        setBuffer({});
         return LogParser::PlainText{ text };
+    }
+
+    if (!m_buffer.contains('<')) {
+        auto text = QString(m_buffer);
+        setBuffer({});
+        return LogParser::PlainText{ text };
+    }
+
+    if (isPotentialLog4JStart(m_buffer) && !mayBeComplete()) {
+        m_partial = true;
+        return LogParser::Partial{ m_buffer };
     }
 
     // check if we have a full xml log4j event
@@ -160,8 +197,17 @@ std::optional<LogParser::ParsedItem> LogParser::parseNext()
         return parseLog4J();
     } else {
         if (isPotentialLog4JStart(m_buffer)) {
-            m_partialData = QString(m_buffer);
-            return LogParser::Partial{ QString(m_buffer) };
+            // Invalid characters for example. It won't get better with more data, so don't hold back everything that follows.
+            if (m_parser.hasError() && m_parser.error() != QXmlStreamReader::PrematureEndOfDocumentError) {
+                if (const auto end = m_buffer.indexOf("</log4j:Event>"_L1, 0, Qt::CaseInsensitive); end != -1) {
+                    const auto length = end + "</log4j:Event>"_L1.size();
+                    auto text = m_buffer.left(length);
+                    setBuffer(m_buffer.mid(length));
+                    return LogParser::PlainText{ text };
+                }
+            }
+            m_partial = true;
+            return LogParser::Partial{ m_buffer };
         }
 
         int start = 0;
@@ -173,13 +219,13 @@ std::optional<LogParser::ParsedItem> LogParser::parseNext()
                 if (isPotentialLog4JStart(slice)) {
                     if (slicestart > 0) {
                         auto text = m_buffer.left(slicestart);
-                        m_buffer = m_buffer.right(m_buffer.length() - slicestart);
+                        setBuffer(m_buffer.right(m_buffer.length() - slicestart));
                         if (!text.trimmed().isEmpty()) {
                             return LogParser::PlainText{ text };
                         }
                     }
-                    m_partialData = QString(m_buffer);
-                    return LogParser::Partial{ QString(m_buffer) };
+                    m_partial = true;
+                    return LogParser::Partial{ m_buffer };
                 }
                 start = slicestart + 1;
             } else {
@@ -189,7 +235,7 @@ std::optional<LogParser::ParsedItem> LogParser::parseNext()
 
         // no log4j found, all plain text
         auto text = QString(m_buffer);
-        m_buffer.clear();
+        setBuffer({});
         return LogParser::PlainText{ text };
     }
 }
@@ -201,6 +247,7 @@ QList<LogParser::ParsedItem> LogParser::parseAvailable()
     while (doNext) {
         auto item_ = parseNext();
         if (m_error.has_value()) {
+            setBuffer({});  // otherwise everything that follows would fail as well
             return {};
         }
         if (item_.has_value()) {
@@ -281,7 +328,7 @@ std::optional<LogParser::ParsedItem> LogParser::parseLog4J()
                 if (foundMessage) {
                     auto consumed = m_parser.characterOffset();
                     if (consumed > 0 && consumed <= m_buffer.length()) {
-                        m_buffer = m_buffer.right(m_buffer.length() - consumed);
+                        setBuffer(m_buffer.right(m_buffer.length() - consumed));
                         // potential whitespace preserved for next item
                     }
                     clearError();

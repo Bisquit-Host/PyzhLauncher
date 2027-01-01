@@ -38,7 +38,6 @@
 
 #include <QMainWindow>
 #include <QSystemTrayIcon>
-#include <QToolButton>
 
 #include "LaunchController.h"
 #include "launch/LaunchTask.h"
@@ -47,7 +46,9 @@
 
 #include "QObjectPtr.h"
 
-class QPushButton;
+class FlatButton;
+class QLabel;
+class QMenu;
 class PageContainer;
 class InstanceWindow : public QMainWindow, public BasePageContainer {
     Q_OBJECT
@@ -83,6 +84,8 @@ class InstanceWindow : public QMainWindow, public BasePageContainer {
 
    private:
     void updateButtons();
+    void updateHeader();
+    void launch();
 
    private:
     LaunchTask* m_proc;
@@ -91,8 +94,11 @@ class InstanceWindow : public QMainWindow, public BasePageContainer {
     bool m_ignoreDeactivate = false;
     bool m_restartQueued = false;
     PageContainer* m_container = nullptr;
-    QPushButton* m_closeButton = nullptr;
-    QToolButton* m_launchButton = nullptr;
-    QPushButton* m_restartButton = nullptr;
-    QPushButton* m_killButton = nullptr;
+    QLabel* m_iconLabel = nullptr;
+    QLabel* m_nameLabel = nullptr;
+    QLabel* m_versionLabel = nullptr;
+    FlatButton* m_launchButton = nullptr;
+    QMenu* m_launchMenu = nullptr;
+    FlatButton* m_restartButton = nullptr;
+    FlatButton* m_killButton = nullptr;
 };

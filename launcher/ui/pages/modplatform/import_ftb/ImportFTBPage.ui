@@ -19,7 +19,7 @@
       </font>
      </property>
      <property name="text">
-      <string>Note: Many recent FTB modpacks are also available from CurseForge! Also, if your FTB instances are not in the default location, select it using the button next to search.</string>
+      <string>Note: Many recent FTB modpacks are also available from CurseForge! If your FTB App instances are in a different folder, choose it above.</string>
      </property>
      <property name="alignment">
       <set>Qt::AlignmentFlag::AlignCenter</set>
@@ -34,7 +34,7 @@
      <item>
       <widget class="QLineEdit" name="searchEdit">
        <property name="placeholderText">
-        <string>Search and filter...</string>
+        <string>Search for modpacks...</string>
        </property>
        <property name="clearButtonEnabled">
         <bool>true</bool>
@@ -44,7 +44,7 @@
      <item>
       <widget class="QPushButton" name="browseButton">
        <property name="toolTip">
-        <string>Select FTBApp instances directory</string>
+        <string>Choose Folder…</string>
        </property>
        <property name="text">
         <string/>

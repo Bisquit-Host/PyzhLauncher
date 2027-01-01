@@ -84,8 +84,12 @@ QString askToUpdateInstanceDirName(BaseInstance* instance, const QString& oldNam
                                              .arg(oldName, newName),
                                          QMessageBox::Question, QMessageBox::No | QMessageBox::Yes, QMessageBox::NoButton, checkBox);
 
+        // The box deletes itself and the checkbox when it's closed
+        bool remember = false;
+        QObject::connect(checkBox, &QCheckBox::toggled, dialog, [&remember](bool checked) { remember = checked; });
+
         auto res = dialog->exec();
-        if (checkBox->isChecked()) {
+        if (remember) {
             if (res == QMessageBox::Yes)
                 APPLICATION->settings()->set("InstRenamingMode", "PhysicalDir");
             else

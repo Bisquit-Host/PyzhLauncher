@@ -4,6 +4,8 @@
 
 #pragma once
 
+#include <functional>
+
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -23,6 +25,8 @@ class FlameAPI final : public ResourceAPI {
     }
 
     static QString getModFileChangelog(int modId, int fileId);
+    /// The callback gets an empty text if it fails, and isn't called anymore once the context is gone
+    static void loadModFileChangelog(int modId, int fileId, QObject* context, std::function<void(const QString&)> callback);
 
     static std::optional<ModPlatform::IndexedVersion> getLatestVersion(const QList<ModPlatform::IndexedVersion>& versions,
                                                                        const QSet<ModLoaderType>& instanceLoaders,

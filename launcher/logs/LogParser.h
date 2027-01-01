@@ -57,6 +57,8 @@ class LogParser {
     std::optional<ParsedItem> parseNext();
     QList<ParsedItem> parseAvailable();
     std::optional<Error> getError();
+    /// What's left of an event that will never be completed
+    QString takePartial();
 
     /// guess log level from a line of game log
     static MessageLevel guessLevel(const QString& line, MessageLevel previous);
@@ -67,10 +69,16 @@ class LogParser {
     void clearError();
 
     std::optional<ParsedItem> parseLog4J();
+    bool mayBeComplete();
+    void setBuffer(QString buffer);
 
    private:
     QString m_buffer;
-    QString m_partialData;
+    /// The buffer contains an event that isn't complete yet
+    bool m_partial = false;
+    /// How much of the buffer doesn't need to be searched for the end of an event again
+    qsizetype m_searched = 0;
+    bool m_hasEnd = false;
     QXmlStreamReader m_parser;
     std::optional<Error> m_error;
 };

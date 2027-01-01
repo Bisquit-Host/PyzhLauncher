@@ -74,6 +74,10 @@ InstanceList::InstanceList(SettingsObject* settings, const QStringList& instDirs
 
     connect(m_watcher, &QFileSystemWatcher::directoryChanged, this, &InstanceList::instanceDirContentsChanged);
 
+    m_reloadTimer.setSingleShot(true);
+    m_reloadTimer.setInterval(100);
+    connect(&m_reloadTimer, &QTimer::timeout, this, &InstanceList::instancesChanged);
+
     for (const auto& dir : instDirs) {
         // Create and normalize path
         QDir::current().mkpath(dir);
@@ -186,7 +190,11 @@ QVariant InstanceList::data(const QModelIndex& index, int role) const
         }
         // HACK: see InstanceView.h in gui!
         case GroupRole: {
-            return getInstanceGroup(pdata->id());
+            // This is called a lot by views, so don't go through getInstanceGroup() which has to search for the instance
+            return m_instanceGroupIndex.value(pdata->id());
+        }
+        case VersionSummaryRole: {
+            return pdata->componentSummary().toString();
         }
         default:
             break;
@@ -564,7 +572,7 @@ InstanceList::InstListError InstanceList::loadList()
 
     for (auto& id : discoverInstances()) {
         if (existingIds.contains(id)) {
-            existingIds.remove(id);
+            existingIds.take(id).first->refreshComponentSummary();
             qInfo() << "Should keep and soft-reload" << id;
         } else {
             std::unique_ptr<MinecraftInstance> instPtr = loadInstance(id);
@@ -613,7 +621,6 @@ InstanceList::InstListError InstanceList::loadList()
     if (!newList.empty()) {
         add(newList);
     }
-    updateTotalPlayTime();
     return NoError;
 }
 
@@ -641,6 +648,16 @@ void InstanceList::add(std::vector<std::unique_ptr<MinecraftInstance>>& t)
         MinecraftInstance* inst = ptr.get();
         m_instances.push_back(std::move(ptr));
         connect(inst, &MinecraftInstance::propertiesChanged, this, [this, inst]() { propertiesChanged(inst); });
+        connect(inst, &MinecraftInstance::componentSummaryChanged, this, [this, inst]() {
+            if (const int i = getInstIndex(inst); i != -1) {
+                emit dataChanged(index(i), index(i), { VersionSummaryRole });
+            }
+        });
+        connect(inst, &MinecraftInstance::runningStatusChanged, this, [this, inst]() {
+            if (const int i = getInstIndex(inst); i != -1) {
+                emit dataChanged(index(i), index(i), { InstancePointerRole });
+            }
+        });
     }
     endInsertRows();
 }
@@ -694,7 +711,6 @@ void InstanceList::propertiesChanged(MinecraftInstance* inst)
     int i = getInstIndex(inst);
     if (i != -1) {
         emit dataChanged(index(i), index(i));
-        updateTotalPlayTime();
     }
 }
 
@@ -905,7 +921,7 @@ void InstanceList::loadGroupList()
 void InstanceList::instanceDirContentsChanged(const QString& path)
 {
     Q_UNUSED(path);
-    emit instancesChanged();
+    m_reloadTimer.start();
 }
 
 void InstanceList::on_InstFolderChanged([[maybe_unused]] const Setting& setting, [[maybe_unused]] const QVariant& value)
@@ -939,9 +955,11 @@ void InstanceList::on_InstFolderChanged([[maybe_unused]] const Setting& setting,
             m_watcher->addPath(dir);
         }
         m_groupsLoaded = false;
-        beginRemoveRows(QModelIndex(), 0, count());
-        m_instances.erase(m_instances.begin(), m_instances.end());
-        endRemoveRows();
+        if (!m_instances.empty()) {
+            beginRemoveRows(QModelIndex(), 0, count() - 1);
+            m_instances.clear();
+            endRemoveRows();
+        }
         emit instancesChanged();
     }
 }
@@ -1152,9 +1170,18 @@ bool InstanceList::commitStagedInstance(const QString& path, const InstanceTask&
         QString destination = FS::PathCombine(targetDir, instID);
 
         if (shouldOverride) {
-            if (!FS::overrideFolder(destination, path)) {
+            // What's replaced must not be removed afterwards
+            const auto obsolete = instanceTask.obsoleteFiles(path, destination);
+            if (!FS::moveIntoFolder(destination, path)) {
                 qWarning() << "Failed to override" << path << "to" << destination;
                 return false;
+            }
+            // Everything new is in place, so there's a working instance even if this is interrupted
+            for (const auto& file : obsolete) {
+                qDebug() << "Removing" << file;
+                if (QFile::exists(file) && !QFile::remove(file)) {
+                    qCritical() << "Could not remove" << file;
+                }
             }
         } else {
             if (!FS::move(path, destination)) {

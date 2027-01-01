@@ -22,6 +22,8 @@
 
 #include <QPainter>
 
+#include "ui/widgets/ProjectItem.h"
+
 namespace Ftb {
 
 ListModel::ListModel(QObject* parent) : QAbstractListModel(parent) {}
@@ -72,6 +74,12 @@ QVariant ListModel::data(const QModelIndex& index, int role) const
         QVariant v;
         v.setValue(pack);
         return v;
+    } else if (role == UserDataTypes::TITLE) {
+        return pack.name;
+    } else if (role == UserDataTypes::DESCRIPTION) {
+        return pack.synopsis;
+    } else if (role == UserDataTypes::INSTALLED) {
+        return false;
     }
 
     return QVariant();
@@ -79,9 +87,10 @@ QVariant ListModel::data(const QModelIndex& index, int role) const
 
 void ListModel::getLogo(const QString& logo, const QString& logoUrl, LogoCallback callback)
 {
-    if (m_logoMap.contains(logo)) {
-        callback(APPLICATION->metacache()->resolveEntry("FTBPacks", QString("logos/%1").arg(logo))->getFullPath());
+    if (const auto iter = m_logoMap.constFind(logo); iter != m_logoMap.constEnd() && !iter->result.isNull()) {
+        callback(iter->fullpath);
     } else {
+        m_waitingCallbacks.insert(logo, std::move(callback));
         requestLogo(logo, logoUrl);
     }
 }
@@ -89,6 +98,10 @@ void ListModel::getLogo(const QString& logo, const QString& logoUrl, LogoCallbac
 void ListModel::request()
 {
     m_aborted = false;
+    if (!m_remainingPacks.isEmpty()) {
+        requestPacks();  // continue where it was aborted
+        return;
+    }
 
     beginResetModel();
     m_modpacks.clear();
@@ -98,17 +111,26 @@ void ListModel::request()
     auto url = QString(BuildConfig.FTB_API_BASE_URL + "/modpack/all");
     auto [action, response] = Net::Request::makeByteArray(QUrl(url));
     netJob->addNetAction(action);
-    m_jobPtr = netJob;
-    m_jobPtr->start();
-
     QObject::connect(netJob.get(), &NetJob::succeeded, this, [this, response] { requestFinished(response); });
     QObject::connect(netJob.get(), &NetJob::failed, this, &ListModel::requestFailed);
+    m_jobPtr = netJob;
+    m_jobPtr->start();
 }
 
 void ListModel::abortRequest()
 {
-    m_aborted = m_jobPtr->abort();
-    m_jobPtr.reset();
+    m_aborted = true;
+    if (m_jobPtr) {
+        m_jobPtr->disconnect(this);
+        m_jobPtr->abort();
+        m_jobPtr.reset();
+    }
+    const auto jobs = std::exchange(m_packJobs, {});
+    for (auto it = jobs.begin(); it != jobs.end(); ++it) {
+        it.value()->disconnect(this);
+        it.value()->abort();
+        m_remainingPacks.prepend(it.key());
+    }
 }
 
 void ListModel::requestFinished(QByteArray* responsePtr)
@@ -122,51 +144,53 @@ void ListModel::requestFinished(QByteArray* responsePtr)
     if (!doc) {
         qWarning() << "Error while parsing JSON response from FTB: " << doc.error();
         qWarning() << response;
+        emit requestEnded();
         return;
     }
 
-    auto packs = doc->object().value("packs").toArray();
-    for (auto pack : packs) {
-        auto packId = pack.toInt();
-        m_remainingPacks.append(packId);
+    const auto packs = doc->object().value("packs").toArray();
+    for (const auto& pack : packs) {
+        m_remainingPacks.append(pack.toInt());
     }
-
-    if (!m_remainingPacks.isEmpty()) {
-        m_currentPack = m_remainingPacks.at(0);
-        requestPack();
-    }
+    requestPacks();
 }
 
 void ListModel::requestFailed(QString)
 {
     m_jobPtr.reset();
     m_remainingPacks.clear();
+    emit requestEnded();
 }
 
-void ListModel::requestPack()
+void ListModel::requestPacks()
 {
-    auto netJob = makeShared<NetJob>("Ftb::Search", APPLICATION->network());
-    auto searchUrl = QString(BuildConfig.FTB_API_BASE_URL + "/modpack/%1").arg(m_currentPack);
-    auto [action, response] = Net::Request::makeByteArray(QUrl(searchUrl));
-    netJob->addNetAction(action);
-    m_jobPtr = netJob;
-    m_jobPtr->start();
-
-    QObject::connect(netJob.get(), &NetJob::succeeded, this, [this, response] { packRequestFinished(response); });
-    QObject::connect(netJob.get(), &NetJob::failed, this, &ListModel::packRequestFailed);
-}
-
-void ListModel::packRequestFinished(QByteArray* responsePtr)
-{
-    if (!m_jobPtr || m_aborted) {
-        return;
+    constexpr int maxRequests = 6;
+    while (m_packJobs.size() < maxRequests && !m_remainingPacks.isEmpty()) {
+        const int id = m_remainingPacks.takeFirst();
+        auto netJob = makeShared<NetJob>("Ftb::Search", APPLICATION->network());
+        auto searchUrl = QString(BuildConfig.FTB_API_BASE_URL + "/modpack/%1").arg(id);
+        auto [action, response] = Net::Request::makeByteArray(QUrl(searchUrl));
+        netJob->addNetAction(action);
+        netJob->setAskRetry(false);
+        QObject::connect(netJob.get(), &NetJob::succeeded, this, [this, id, response] { packRequestFinished(id, response); });
+        // the other ones can still work
+        QObject::connect(netJob.get(), &NetJob::failed, this, [this, id] {
+            m_packJobs.remove(id);
+            requestPacks();
+        });
+        m_packJobs.insert(id, netJob);
+        netJob->start();
     }
+    if (m_packJobs.isEmpty() && !m_aborted) {
+        emit requestEnded();
+    }
+}
 
-    // NOTE(TheKodeToad): moving the response out to avoid it from being destroyed by jobPtr.reset()
+void ListModel::packRequestFinished(int id, QByteArray* responsePtr)
+{
+    // NOTE(TheKodeToad): moving the response out to avoid it from being destroyed together with the job
     QByteArray response = std::move(*responsePtr);
-
-    m_jobPtr.reset();
-    m_remainingPacks.removeOne(m_currentPack);
+    m_packJobs.remove(id);
 
     FTB::Modpack pack;
     auto doc = Json::requireDocument(response).and_then([&pack](const auto& v) {
@@ -174,15 +198,12 @@ void ListModel::packRequestFinished(QByteArray* responsePtr)
         return FTB::loadModpack(pack, obj);
     });
 
+    // Since there is no guarantee that packs have a version, this will just
+    // ignore those "dud" packs.
     if (!doc) {
         qWarning() << "Error while parsing JSON response from FTB: " << doc.error();
         qWarning() << response;
-        return;
-    }
-
-    // Since there is no guarantee that packs have a version, this will just
-    // ignore those "dud" packs.
-    if (pack.versions.empty()) {
+    } else if (pack.versions.empty()) {
         qWarning() << "FTB Pack " << pack.id << " ignored. reason: lacking any versions";
     } else {
         beginInsertRows(QModelIndex(), m_modpacks.size(), m_modpacks.size());
@@ -190,16 +211,7 @@ void ListModel::packRequestFinished(QByteArray* responsePtr)
         endInsertRows();
     }
 
-    if (!m_remainingPacks.isEmpty()) {
-        m_currentPack = m_remainingPacks.at(0);
-        requestPack();
-    }
-}
-
-void ListModel::packRequestFailed(QString)
-{
-    m_jobPtr.reset();
-    m_remainingPacks.removeOne(m_currentPack);
+    requestPacks();
 }
 
 void ListModel::logoLoaded(QString logo)
@@ -207,6 +219,9 @@ void ListModel::logoLoaded(QString logo)
     auto& logoObj = m_logoMap[logo];
     logoObj.downloadJob.reset();
     logoObj.result = QIcon(logoObj.fullpath);
+    if (const auto callback = m_waitingCallbacks.take(logo); callback && !logoObj.result.isNull()) {
+        callback(logoObj.fullpath);
+    }
     for (int i = 0; i < m_modpacks.size(); i++) {
         if (m_modpacks[i].safeName == logo) {
             emit dataChanged(createIndex(i, 0), createIndex(i, 0), { Qt::DecorationRole });

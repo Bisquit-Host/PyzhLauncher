@@ -35,7 +35,7 @@
 
 #include "TechnicPage.h"
 #include "ui/dialogs/CustomMessageBox.h"
-#include "ui/widgets/ProjectItem.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 #include "ui_TechnicPage.h"
 
 #include <QKeyEvent>
@@ -55,7 +55,7 @@
 #include "net/ApiRequest.h"
 
 TechnicPage::TechnicPage(NewInstanceDialog* dialog, QWidget* parent)
-    : QWidget(parent), ui(new Ui::TechnicPage), dialog(dialog), model(new Technic::ListModel(this)), m_fetch_progress(this, false)
+    : QWidget(parent), ui(new Ui::TechnicPage), dialog(dialog), model(new Technic::ListModel(this))
 {
     ui->setupUi(this);
 
@@ -75,16 +75,13 @@ TechnicPage::TechnicPage(NewInstanceDialog* dialog, QWidget* parent)
         m_search_timer.start(350);
     });
 
-    m_fetch_progress.hideIfInactive(true);
-    m_fetch_progress.setFixedHeight(24);
-    m_fetch_progress.progressFormat("");
-
-    ui->verticalLayout->insertWidget(1, &m_fetch_progress);
-
     connect(ui->packView->selectionModel(), &QItemSelectionModel::currentChanged, this, &TechnicPage::onSelectionChanged);
     connect(ui->versionSelectionBox, &QComboBox::currentTextChanged, this, &TechnicPage::onVersionSelectionChanged);
 
-    ui->packView->setItemDelegate(new ProjectItemDelegate(this));
+    ui->packDescription->setMetaEntry("TechnicPacks");
+    m_browser = new PackBrowser(
+        this,
+        { .search = ui->searchEdit, .views = { ui->packView }, .version = ui->versionSelectionBox, .description = ui->packDescription });
 }
 
 TechnicPage::~TechnicPage()
@@ -111,7 +108,7 @@ void TechnicPage::openedImpl()
 void TechnicPage::triggerSearch()
 {
     model->searchWithTerm(ui->searchEdit->text());
-    m_fetch_progress.watch(model->activeSearchJob().get());
+    m_browser->watch(model->activeSearchJob().get());
 }
 
 void TechnicPage::onSelectionChanged(QModelIndex first, [[maybe_unused]] QModelIndex second)
@@ -128,6 +125,7 @@ void TechnicPage::onSelectionChanged(QModelIndex first, [[maybe_unused]] QModelI
     QVariant raw = model->data(first, Qt::UserRole);
     Q_ASSERT(raw.canConvert<Technic::Modpack>());
     current = raw.value<Technic::Modpack>();
+    updateDetails();
     suggestCurrent();
 }
 
@@ -209,25 +207,25 @@ void TechnicPage::suggestCurrent()
     jobPtr->start();
 }
 
+void TechnicPage::updateDetails()
+{
+    ProjectHeader::Info info{ .name = current.name, .authors = {}, .links = {} };
+    if (!current.author.isEmpty()) {
+        info.authors.append({ .text = current.author, .url = {} });
+    }
+    if (!current.websiteUrl.isEmpty()) {
+        info.links.append({ .text = displayName(), .url = current.websiteUrl });
+    }
+    if (!current.minecraftVersion.isEmpty()) {
+        info.links.append({ .text = tr("Minecraft %1").arg(current.minecraftVersion), .url = {} });
+    }
+    m_browser->showProject(info, StringUtils::htmlListPatch(current.description));
+}
+
 // expects current.metadataLoaded to be true
 void TechnicPage::metadataLoaded()
 {
-    QString text = "";
-    QString name = current.name;
-
-    if (current.websiteUrl.isEmpty()) {
-        text = name.toHtmlEscaped();
-    } else {
-        text = "<a href=\"" + current.websiteUrl.toHtmlEscaped() + "\">" + name.toHtmlEscaped() + "</a>";
-    }
-
-    if (!current.author.isEmpty()) {
-        text += "<br>" + tr(" by ") + current.author.toHtmlEscaped();
-    }
-
-    text += "<br><br>";
-
-    ui->packDescription->setHtml(StringUtils::htmlListPatch(text + current.description));
+    updateDetails();
 
     // Strip trailing forward-slashes from Solder URL's
     if (current.isSolder) {

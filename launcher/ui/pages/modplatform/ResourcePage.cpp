@@ -54,6 +54,8 @@
 #include "Json.h"
 #include "ui/dialogs/ResourceDownloadDialog.h"
 #include "ui/pages/modplatform/ResourceModel.h"
+#include "ui/widgets/EmptyHint.h"
+#include "ui/widgets/ProjectHeader.h"
 #include "ui/widgets/ProjectItem.h"
 
 namespace ResourceDownload {
@@ -63,13 +65,13 @@ QString versionText(const ModPlatform::IndexedVersion& version, const QVariant& 
 {
     auto text = version.version;
     if (version.versionType.isValid()) {
-        text += QString(" [%1]").arg(version.versionType.toString());
+        // most of them are releases
+        if (version.versionType != ModPlatform::IndexedVersionType::Release) {
+            text += QString(" · %1").arg(version.versionType.toString());
+        }
     }
     if (version.fileId == installedVersion) {
-        text += ResourcePage::tr(" [installed]", "Mod version select");
-    }
-    if (version.isCurrentlySelected) {
-        text += ResourcePage::tr(" [selected]", "Mod version select");
+        text += QString(" · %1").arg(ResourcePage::tr("Installed", "Mod version select"));
     }
     return text;
 }
@@ -104,13 +106,23 @@ ResourcePage::ResourcePage(ResourceDownloadDialog* parent,
         m_searchTimer.start(350);
     });
 
-    // hide progress bar to prevent weird artifact
-    m_fetchProgress.hide();
-    m_fetchProgress.hideIfInactive(true);
-    m_fetchProgress.setFixedHeight(24);
+    m_fetchProgress.setParent(m_ui->packView);
+    m_fetchProgress.layout()->setContentsMargins(0, 0, 0, 0);
+    m_fetchProgress.setAttribute(Qt::WA_TransparentForMouseEvents);
     m_fetchProgress.progressFormat("");
+    m_fetchProgress.hideIfInactive(true);
+    m_fetchProgress.hide();
 
-    m_ui->verticalLayout->insertWidget(1, &m_fetchProgress);
+    m_listHint = new EmptyHint(m_ui->packView, {});
+    m_ui->packView->setMouseTracking(true);
+    m_ui->packView->setMinimumWidth(240);
+    m_ui->details->setMinimumWidth(300);
+    m_ui->splitter->setStretchFactor(0, 0);
+    m_ui->splitter->setStretchFactor(1, 4);
+    m_ui->splitter->setStretchFactor(2, 5);
+    m_ui->splitter->setSizes({ 220, 400, 500 });
+
+    m_ui->detailsHint->setForegroundRole(QPalette::PlaceholderText);
 
     auto* delegate = new ProjectItemDelegate(this);
     m_ui->packView->setItemDelegate(delegate);
@@ -125,6 +137,9 @@ ResourcePage::ResourcePage(ResourceDownloadDialog* parent,
 
 ResourcePage::~ResourcePage()
 {
+    // The members and children are destroyed after this, which the event filter must not react to anymore
+    m_ui->packView->removeEventFilter(this);
+    m_ui->packView->viewport()->removeEventFilter(this);
     delete m_ui;
     delete m_model;
 }
@@ -143,7 +158,13 @@ void ResourcePage::openedImpl()
 
     //: String in the search bar of the mod downloading dialog
     m_ui->searchEdit->setPlaceholderText(tr("Search for %1...").arg(resourcesString()));
-    m_ui->resourceSelectionButton->setText(tr("Select %1 for download").arg(resourceString()));
+    //: Shown until something is selected in the list. %1 is the singular, such as "mod"
+    m_ui->detailsHint->setText(tr("Select a %1 to see more about it").arg(resourceString()));
+    connect(m_model, &ResourceModel::searchStateChanged, this, &ResourcePage::searchStateChanged, Qt::UniqueConnection);
+    connect(m_model, &QAbstractItemModel::dataChanged, this, &ResourcePage::updateHeader, Qt::UniqueConnection);
+    connect(m_ui->packView->selectionModel(), &QItemSelectionModel::currentChanged, this, &ResourcePage::updateDetailsVisible,
+            Qt::UniqueConnection);
+    updateDetailsVisible();
 
     auto currentPack = getCurrentPack();
     bool hasSelectedPack = currentPack && currentPack->versionsLoaded;
@@ -167,6 +188,9 @@ void ResourcePage::setSuppressInitialSearch(bool suppress)
 
 auto ResourcePage::eventFilter(QObject* watched, QEvent* event) -> bool
 {
+    if (event->type() == QEvent::Resize && watched == m_ui->packView) {
+        m_fetchProgress.setGeometry(2, 0, m_ui->packView->width() - 4, 4);
+    }
     if (event->type() == QEvent::KeyPress) {
         auto* keyEvent = static_cast<QKeyEvent*>(event);
         if (watched == m_ui->packView && keyEvent->key() == Qt::Key_Return) {  // stop the event from going to the confirm button
@@ -232,71 +256,19 @@ void ResourcePage::updateUi(const QModelIndex& index)
         m_ui->packDescription->flush();
         return;
     }
-    QString text = "";
-    QString name = currentPack->name;
+    updateHeader();
 
-    if (currentPack->websiteUrl.isEmpty()) {
-        text = name;
-    } else {
-        text = "<a href=\"" + currentPack->websiteUrl + "\">" + name + "</a>";
+    QString text;
+    if (currentPack->extraDataLoaded && currentPack->extraData.status == "archived") {
+        text = "<p>" +
+               tr("<b>This project has been archived. It will not receive any further updates unless the author decides "
+                  "to unarchive the project.</b>") +
+               "</p>";
     }
 
-    if (!currentPack->authors.empty()) {
-        auto authorToStr = [](ModPlatform::ModpackAuthor& author) -> QString {
-            if (author.url.isEmpty()) {
-                return author.name;
-            }
-            return QString("<a href=\"%1\">%2</a>").arg(author.url, author.name);
-        };
-        QStringList authorStrs;
-        for (auto& author : currentPack->authors) {
-            authorStrs.push_back(authorToStr(author));
-        }
-        text += "<br>" + tr(" by ") + authorStrs.join(", ");
-    }
-
-    if (currentPack->extraDataLoaded) {
-        if (currentPack->extraData.status == "archived") {
-            text += "<br><br>" + tr("<b>This project has been archived. It will not receive any further updates unless the author decides "
-                                    "to unarchive the project.</b>");
-        }
-
-        if (!currentPack->extraData.donate.isEmpty()) {
-            text += "<br><br>" + tr("Donate information: ");
-            auto donateToStr = [](ModPlatform::DonationData& donate) -> QString {
-                return QString("<a href=\"%1\">%2</a>").arg(donate.url, donate.platform);
-            };
-            QStringList donates;
-            for (auto& donate : currentPack->extraData.donate) {
-                donates.append(donateToStr(donate));
-            }
-            text += donates.join(", ");
-        }
-
-        if (!currentPack->extraData.issuesUrl.isEmpty() || !currentPack->extraData.sourceUrl.isEmpty() ||
-            !currentPack->extraData.wikiUrl.isEmpty() || !currentPack->extraData.discordUrl.isEmpty()) {
-            text += "<br><br>" + tr("External links:") + "<br>";
-        }
-
-        if (!currentPack->extraData.issuesUrl.isEmpty()) {
-            text += "- " + tr("Issues: <a href=%1>%1</a>").arg(currentPack->extraData.issuesUrl) + "<br>";
-        }
-        if (!currentPack->extraData.wikiUrl.isEmpty()) {
-            text += "- " + tr("Wiki: <a href=%1>%1</a>").arg(currentPack->extraData.wikiUrl) + "<br>";
-        }
-        if (!currentPack->extraData.sourceUrl.isEmpty()) {
-            text += "- " + tr("Source code: <a href=%1>%1</a>").arg(currentPack->extraData.sourceUrl) + "<br>";
-        }
-        if (!currentPack->extraData.discordUrl.isEmpty()) {
-            text += "- " + tr("Discord: <a href=%1>%1</a>").arg(currentPack->extraData.discordUrl) + "<br>";
-        }
-    }
-
-    text += "<hr>";
-
-    m_ui->packDescription->setHtml(StringUtils::htmlListPatch(
-        text + (currentPack->extraData.body.isEmpty() ? currentPack->description : markdownToHTML(currentPack->extraData.body))));
     m_ui->packDescription->flush();
+    m_ui->packDescription->setContent(StringUtils::htmlListPatch(
+        text + (currentPack->extraData.body.isEmpty() ? currentPack->description : markdownToHTML(currentPack->extraData.body))));
 
     refreshVersionComboBox();
     if (currentPack) {
@@ -304,11 +276,43 @@ void ResourcePage::updateUi(const QModelIndex& index)
     }
 }
 
+void ResourcePage::updateHeader()
+{
+    const auto pack = getCurrentPack();
+    if (!pack) {
+        return;
+    }
+    m_ui->header->setInfo(ProjectHeader::infoFor(*pack, displayName()));
+    m_ui->header->setIcon(m_model->data(m_ui->packView->currentIndex(), Qt::DecorationRole).value<QIcon>());
+}
+
+void ResourcePage::updateDetailsVisible()
+{
+    const bool visible = m_ui->packView->currentIndex().isValid();
+    m_ui->details->setCurrentWidget(visible ? m_ui->detailsPage : m_ui->detailsHint);
+}
+
+void ResourcePage::searchStateChanged(bool searching)
+{
+    if (searching) {
+        m_listHint->setText(tr("Searching…"));
+    } else {
+        //: %1 is the plural, such as "mods"
+        m_listHint->setText(tr("No %1 found").arg(resourcesString()), tr("Try searching for something else, or use fewer filters."));
+    }
+}
+
+void ResourcePage::setFiltersVisible(bool visible)
+{
+    m_ui->resourceFilterButton->setChecked(visible);
+    m_ui->splitter->widget(0)->setVisible(visible);
+}
+
 void ResourcePage::updateSelectionButton()
 {
     if (!isOpened || m_selectedVersionIndex < 0) {
         m_ui->resourceSelectionButton->setEnabled(false);
-        m_ui->resourceSelectionButton->setText(tr("Cannot select invalid version :("));
+        m_ui->resourceSelectionButton->setText(tr("Unavailable"));
         return;
     }
 
@@ -316,17 +320,17 @@ void ResourcePage::updateSelectionButton()
     if (auto currentPack = getCurrentPack(); currentPack) {
         if (currentPack->versionsLoaded && currentPack->versions.empty()) {
             m_ui->resourceSelectionButton->setEnabled(false);
-            m_ui->resourceSelectionButton->setText(tr("Cannot select invalid version :("));
+            m_ui->resourceSelectionButton->setText(tr("Unavailable"));
             qWarning() << tr("No version available for the selected pack");
         } else if (!currentPack->isVersionSelected(m_selectedVersionIndex)) {
-            m_ui->resourceSelectionButton->setText(tr("Select %1 for download").arg(resourceString()));
+            m_ui->resourceSelectionButton->setText(tr("Add"));
         } else {
-            m_ui->resourceSelectionButton->setText(tr("Deselect %1 for download").arg(resourceString()));
+            m_ui->resourceSelectionButton->setText(tr("Remove"));
         }
     } else {
         qWarning() << "Tried to update the selected button but there is not a pack selected";
         m_ui->resourceSelectionButton->setEnabled(false);
-        m_ui->resourceSelectionButton->setText(tr("Cannot select invalid version :("));
+        m_ui->resourceSelectionButton->setText(tr("Unavailable"));
     }
 }
 
@@ -421,8 +425,8 @@ void ResourcePage::versionListUpdated(const QModelIndex& index)
             restoreSelectedVersion(currentPack);
         }
         if (m_ui->versionSelectionBox->count() == 0) {
-            m_ui->versionSelectionBox->addItem(tr("No valid version found."), QVariant(-1));
-            m_ui->resourceSelectionButton->setText(tr("Cannot select invalid version :("));
+            m_ui->versionSelectionBox->addItem(tr("No compatible version"), QVariant(-1));
+            m_ui->resourceSelectionButton->setText(tr("Unavailable"));
         }
 
         m_selectedVersionIndex = m_ui->versionSelectionBox->currentData().toInt();
@@ -449,7 +453,7 @@ void ResourcePage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelI
 
     bool requestLoad = false;
     if (!currentPack || !currentPack->versionsLoaded) {
-        m_ui->resourceSelectionButton->setText(tr("Loading versions..."));
+        m_ui->resourceSelectionButton->setText(tr("Loading…"));
         m_ui->resourceSelectionButton->setEnabled(false);
 
         requestLoad = true;
@@ -630,6 +634,10 @@ void ResourcePage::openProject(const QVariant& projectID)
     }
     m_ui->packView->hide();
     m_ui->resourceSelectionButton->hide();
+    m_ui->detailsLayout->setContentsMargins(0, 0, 0, 0);
+    // there's nothing else left in its row
+    m_ui->versionLayout->addWidget(m_ui->resourceFilterButton);
+    m_ui->detailsHint->setText(tr("Loading…"));
 
     auto* buttonBox = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, this);
 
@@ -651,7 +659,7 @@ void ResourcePage::openProject(const QVariant& projectID)
     });
 
     connect(cancelBtn, &QPushButton::clicked, m_parentDialog, &ResourceDownloadDialog::reject);
-    m_ui->gridLayout_4->addWidget(buttonBox, 1, 2);
+    m_ui->verticalLayout->addWidget(buttonBox);
 
     connect(m_ui->versionSelectionBox, &QComboBox::currentIndexChanged, this,
             [this, okBtn](int index) { okBtn->setEnabled(m_ui->versionSelectionBox->itemData(index).toInt() >= 0); });
@@ -661,7 +669,7 @@ void ResourcePage::openProject(const QVariant& projectID)
             m_ui->packView->setCurrentIndex(m_model->index(0));
             return;
         }
-        m_ui->packDescription->setText(tr("The resource was not found"));
+        m_ui->detailsHint->setText(tr("The resource was not found"));
     };
 
     m_ui->searchEdit->setText("#" + projectID.toString());

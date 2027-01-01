@@ -29,6 +29,12 @@ unique_qobject_ptr<SubTaskProgressBar> SubTaskProgressBar::create(QWidget* paren
 SubTaskProgressBar::SubTaskProgressBar(QWidget* parent) : QWidget(parent), ui(new Ui::SubTaskProgressBar)
 {
     ui->setupUi(this);
+    ui->verticalLayout->setContentsMargins(0, 4, 8, 4);
+    ui->verticalLayout->setSpacing(2);
+    ui->progressBar->setTextVisible(false);
+    ui->progressBar->setFixedHeight(8);
+    ui->statusLabel->setForegroundRole(QPalette::PlaceholderText);
+    ui->statusDetailsLabel->setForegroundRole(QPalette::PlaceholderText);
 }
 SubTaskProgressBar::~SubTaskProgressBar()
 {

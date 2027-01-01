@@ -55,7 +55,7 @@ static inline QString displayName()
 }
 static inline QIcon icon()
 {
-    return QIcon::fromTheme("flame");
+    return QIcon::fromTheme("brand-flame");
 }
 static inline QString id()
 {

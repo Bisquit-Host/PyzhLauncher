@@ -21,6 +21,10 @@
 
 #include <QDebug>
 #include <QDir>
+#include <QDateTime>
+#include <QFileInfo>
+#include <QHash>
+#include <QMutex>
 #include <QObject>
 #include <algorithm>
 #include <compare>
@@ -72,9 +76,9 @@ auto indexFileName(const QString& modSlug) -> QString
 }
 
 // Helper functions for extracting data from the TOML file
-auto stringEntry(toml::table table, const QString& entryName) -> QString
+auto stringEntry(const toml::table& table, const QString& entryName) -> QString
 {
-    auto* node = table.get(StringUtils::toStdString(entryName));
+    const auto* node = table.get(StringUtils::toStdString(entryName));
     if (!node) {
         qDebug() << "Failed to read str property '" + entryName + "' in mod metadata.";
         return {};
@@ -83,9 +87,9 @@ auto stringEntry(toml::table table, const QString& entryName) -> QString
     return node->value_or("");
 }
 
-auto intEntry(toml::table table, const QString& entryName) -> int
+auto intEntry(const toml::table& table, const QString& entryName) -> int
 {
-    auto* node = table.get(StringUtils::toStdString(entryName));
+    const auto* node = table.get(StringUtils::toStdString(entryName));
     if (!node) {
         qDebug() << "Failed to read int property '" + entryName + "' in mod metadata.";
         return {};
@@ -102,6 +106,73 @@ bool sortMCVersions(const QString& a, const QString& b)
     }
     return cmp == std::strong_ordering::less;
 }
+
+/// Remembers which file belongs to which project.
+///
+/// Installing or updating many mods at once needs this for each of them, and reading all of the files every time takes seconds. Every change
+/// of the files that's not made here also changes the folder's modification time. The caller has to check that the file is still about that
+/// project, because its content can be changed without that.
+class ProjectIndex {
+   public:
+    static ProjectIndex& instance()
+    {
+        static ProjectIndex index;
+        return index;
+    }
+
+    QStringList filesOf(const QDir& dir, const QString& projectId)
+    {
+        const QMutexLocker lock(&m_mutex);
+        auto& folder = m_folders[dir.absolutePath()];
+        if (const auto modified = modifiedTime(dir); !folder.modified.isValid() || folder.modified != modified) {
+            read(dir, folder);
+            folder.modified = modified;
+        }
+        return folder.files.values(projectId);
+    }
+
+    /// To be called before changing a file, returns whether finish() has to be called afterwards
+    bool begin(const QDir& dir)
+    {
+        const QMutexLocker lock(&m_mutex);
+        const auto it = m_folders.constFind(dir.absolutePath());
+        return it != m_folders.constEnd() && it->modified.isValid() && it->modified == modifiedTime(dir);
+    }
+
+    void finish(const QDir& dir, const QStringList& removedFiles, const QString& addedFile = {}, const QString& projectId = {})
+    {
+        const QMutexLocker lock(&m_mutex);
+        auto& folder = m_folders[dir.absolutePath()];
+        folder.files.removeIf([&removedFiles](const auto& entry) { return removedFiles.contains(entry.value()); });
+        if (!addedFile.isEmpty()) {
+            folder.files.insert(projectId, addedFile);
+        }
+        folder.modified = modifiedTime(dir);
+    }
+
+   private:
+    struct Folder {
+        QDateTime modified;
+        QMultiHash<QString, QString> files;
+    };
+
+    static QDateTime modifiedTime(const QDir& dir) { return QFileInfo(dir.absolutePath()).lastModified(); }
+
+    static void read(const QDir& dir, Folder& folder)
+    {
+        folder.files.clear();
+        const auto names = dir.entryList(QDir::Filter::Files, QDir::Name | QDir::Reversed);  // values() starts with the latest one
+        for (const auto& name : names) {
+            auto mod = V1::getIndexForMod(dir, name);
+            if (const auto id = mod.modId().toString(); !id.isEmpty()) {
+                folder.files.insert(id, name);
+            }
+        }
+    }
+
+    QMutex m_mutex;
+    QHash<QString, Folder> m_folders;
+};
 
 }  // namespace
 auto V1::createModFormat([[maybe_unused]] const QDir& indexDir, ModPlatform::IndexedPack& modPack, ModPlatform::IndexedVersion& modVersion)
@@ -153,6 +224,7 @@ void V1::updateModIndex(const QDir& indexDir, Mod& mod)
 
     auto normalizedFname = indexFileName(mod.slug);
     auto realFname = getRealIndexName(indexDir, normalizedFname);
+    const bool indexed = ProjectIndex::instance().begin(indexDir);
 
     QFile indexFile(indexDir.absoluteFilePath(realFname));
 
@@ -248,6 +320,10 @@ void V1::updateModIndex(const QDir& indexDir, Mod& mod)
 
     indexFile.flush();
     indexFile.close();
+    if (indexed) {
+        const QString name = QFileInfo(indexFile.fileName()).fileName();
+        ProjectIndex::instance().finish(indexDir, { realFname, normalizedFname, name }, name, mod.projectId.toString());
+    }
 }
 
 void V1::deleteModIndex(const QDir& indexDir, QString& modSlug)
@@ -265,8 +341,11 @@ void V1::deleteModIndex(const QDir& indexDir, QString& modSlug)
         return;
     }
 
+    const bool indexed = ProjectIndex::instance().begin(indexDir);
     if (!indexFile.remove()) {
         qWarning() << QString("Failed to remove metadata for mod %1!").arg(modSlug);
+    } else if (indexed) {
+        ProjectIndex::instance().finish(indexDir, { realFname });
     }
 }
 
@@ -399,7 +478,7 @@ auto V1::getIndexForMod(const QDir& indexDir, const QString& slug) -> Mod
 
 auto V1::getIndexForMod(const QDir& indexDir, QVariant& modId) -> Mod
 {
-    for (auto& fileName : indexDir.entryList(QDir::Filter::Files)) {
+    for (const auto& fileName : ProjectIndex::instance().filesOf(indexDir, modId.toString())) {
         auto mod = getIndexForMod(indexDir, fileName);
 
         if (mod.modId() == modId) {

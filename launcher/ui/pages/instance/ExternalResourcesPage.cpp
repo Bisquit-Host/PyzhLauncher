@@ -36,6 +36,7 @@
 #include "ExternalResourcesPage.h"
 #include "ui/MultiDecorationItemDelegate.h"
 #include "ui/dialogs/CustomMessageBox.h"
+#include "ui/widgets/EmptyHint.h"
 #include "ui_ExternalResourcesPage.h"
 
 #include "DesktopServices.h"
@@ -58,6 +59,10 @@ ExternalResourcesPage::ExternalResourcesPage(MinecraftInstance* instance, Resour
     m_ui->setupUi(this);
 
     m_ui->actionsToolbar->insertSpacer(m_ui->actionViewFolder);
+    m_ui->actionsToolbar->setPrimaryActions({ m_ui->actionAddItem });
+    m_ui->actionsToolbar->setSearchField(m_ui->filterEdit);
+    m_ui->counts->setForegroundRole(QPalette::PlaceholderText);
+    m_ui->counts->setContentsMargins(0, 0, 0, 2);
 
     m_filterModel->setDynamicSortFilter(true);
     m_filterModel->setFilterCaseSensitivity(Qt::CaseInsensitive);
@@ -65,6 +70,7 @@ ExternalResourcesPage::ExternalResourcesPage(MinecraftInstance* instance, Resour
     m_filterModel->setSourceModel(m_model);
     m_filterModel->setFilterKeyColumn(-1);
     m_ui->treeView->setModel(m_filterModel);
+    new EmptyHint(m_ui->treeView, tr("Nothing here yet"), tr("Use the buttons above, or drop files here."));
 
     m_ui->treeView->setItemDelegate(new MultiDecorationItemDelegate(this));
     // must come after setModel
@@ -104,15 +110,26 @@ ExternalResourcesPage::ExternalResourcesPage(MinecraftInstance* instance, Resour
         updateFrame(current);
     });
 
-    connect(selectionModel, &QItemSelectionModel::selectionChanged, this, &ExternalResourcesPage::updateCounts);
+    // Changing many files at once causes a lot of these signals, and each of these updates looks at the whole selection
+    m_updateTimer.setSingleShot(true);
+    m_updateTimer.setInterval(0);
+    connect(&m_updateTimer, &QTimer::timeout, this, [this] {
+        updateCounts();
+        updateActions();
+    });
+    connect(selectionModel, &QItemSelectionModel::selectionChanged, &m_updateTimer, qOverload<>(&QTimer::start));
     connect(model, &ResourceFolderModel::updateFinished, this, &ExternalResourcesPage::updateCounts);
     connect(model, &ResourceFolderModel::parseFinished, this, &ExternalResourcesPage::updateCounts);
     updateCounts();
 
-    connect(selectionModel, &QItemSelectionModel::selectionChanged, this, [this] { updateActions(); });
-    connect(m_model, &ResourceFolderModel::rowsInserted, this, [this] { updateActions(); });
-    connect(m_model, &ResourceFolderModel::rowsRemoved, this, [this] { updateActions(); });
-    connect(m_model, &ResourceFolderModel::dataChanged, this, [this] { updateActions(); });
+    connect(m_model, &ResourceFolderModel::rowsInserted, &m_updateTimer, qOverload<>(&QTimer::start));
+    connect(m_model, &ResourceFolderModel::rowsRemoved, &m_updateTimer, qOverload<>(&QTimer::start));
+    connect(m_model, &ResourceFolderModel::dataChanged, &m_updateTimer,
+            [this](const QModelIndex& /*topLeft*/, const QModelIndex& /*bottomRight*/, const QList<int>& roles) {
+                if (roles.size() != 1 || roles.first() != Qt::DecorationRole) {
+                    m_updateTimer.start();
+                }
+            });
     connect(m_model, &ResourceFolderModel::iconChanged, this, [this, selectionModel](int row) {
         const int currentRow = m_filterModel->mapToSource(selectionModel->currentIndex()).row();
         if (row == currentRow) {
@@ -350,7 +367,12 @@ void ExternalResourcesPage::viewFolder()
 void ExternalResourcesPage::updateActions()
 {
     const bool hasSelection = m_ui->treeView->selectionModel()->hasSelection();
-    const QModelIndexList selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes();
+    QModelIndexList selection;
+    const auto rows = m_ui->treeView->selectionModel()->selectedRows(0);
+    selection.reserve(rows.size());
+    for (const auto& row : rows) {
+        selection.append(m_filterModel->mapToSource(row));
+    }
     const QList<Resource*> selectedResources = m_model->selectedResources(selection);
     const bool hasUpdatesUnlocked = hasSelection && std::ranges::any_of(selectedResources, [](Resource* resource) {
                                         return resource->metadata() && !resource->lockUpdate();
@@ -402,9 +424,7 @@ void ExternalResourcesPage::unlockUpdates()
 
 void ExternalResourcesPage::updateCounts()
 {
-    auto selection = m_filterModel->mapSelectionToSource(m_ui->treeView->selectionModel()->selection()).indexes();
-    if (const auto selectedCount = std::count_if(selection.cbegin(), selection.cend(), [](auto v) { return v.column() == 0; });
-        selectedCount > 1) {
+    if (const auto selectedCount = m_ui->treeView->selectionModel()->selectedRows(0).size(); selectedCount > 1) {
         m_ui->counts->setText(tr("%n items selected", "", static_cast<int>(selectedCount)));
         return;
     }

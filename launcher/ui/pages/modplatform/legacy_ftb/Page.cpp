@@ -36,7 +36,6 @@
 
 #include "Page.h"
 #include "StringUtils.h"
-#include "ui/widgets/ProjectItem.h"
 #include "ui_Page.h"
 
 #include <QInputDialog>
@@ -45,6 +44,7 @@
 
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/NewInstanceDialog.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 #include "ListModel.h"
 #include "modplatform/legacy_ftb/PackFetchTask.h"
@@ -129,9 +129,13 @@ Page::Page(NewInstanceDialog* dialog, QWidget* parent) : QWidget(parent), dialog
     ui->thirdPartyPackList->selectionModel()->reset();
     ui->privatePackList->selectionModel()->reset();
 
-    ui->publicPackList->setItemDelegate(new ProjectItemDelegate(this));
-    ui->thirdPartyPackList->setItemDelegate(new ProjectItemDelegate(this));
-    ui->privatePackList->setItemDelegate(new ProjectItemDelegate(this));
+    ui->publicPackDescription->setMetaEntry("FTBPacks");
+    m_browser = new PackBrowser(this, { .search = ui->searchEdit,
+                                        .actions = { ui->sortByBox },
+                                        .views = { ui->publicPackList, ui->thirdPartyPackList, ui->privatePackList },
+                                        .viewContainer = ui->tabWidget,
+                                        .version = ui->versionSelectionBox,
+                                        .description = ui->publicPackDescription });
     onTabChanged(ui->tabWidget->currentIndex());
 }
 
@@ -154,6 +158,7 @@ void Page::openedImpl()
         connect(ftbFetchTask.get(), &PackFetchTask::privateFileDownloadFinished, this, &Page::ftbPrivatePackDataDownloadSuccessfully);
         connect(ftbFetchTask.get(), &PackFetchTask::privateFileDownloadFailed, this, &Page::ftbPrivatePackDataDownloadFailed);
 
+        m_browser->setSearching(true);
         ftbFetchTask->fetch();
         ftbPrivatePacks->load();
         ftbFetchTask->fetchPrivate(ftbPrivatePacks->getCurrentPackCodes().values());
@@ -198,12 +203,14 @@ void Page::suggestCurrent()
 
 void Page::ftbPackDataDownloadSuccessfully(ModpackList publicPacks, ModpackList thirdPartyPacks)
 {
+    m_browser->setSearching(false);
     publicListModel->fill(publicPacks);
     thirdPartyModel->fill(thirdPartyPacks);
 }
 
 void Page::ftbPackDataDownloadFailed(QString reason)
 {
+    m_browser->setSearching(false);
     CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
 }
 
@@ -261,9 +268,16 @@ void Page::onPackSelectionChanged(Modpack* pack)
 {
     ui->versionSelectionBox->clear();
     if (pack) {
-        currentModpackInfo->setHtml(StringUtils::htmlListPatch("Pack by <b>" + pack->author + "</b>" + "<br>Minecraft " + pack->mcVersion +
-                                                               "<br>" + "<br>" + pack->description + "<ul><li>" +
-                                                               pack->mods.replace(";", "</li><li>") + "</li></ul>"));
+        ProjectHeader::Info info{ .name = pack->name, .authors = {}, .links = {} };
+        if (!pack->author.isEmpty()) {
+            info.authors.append({ .text = pack->author, .url = {} });
+        }
+        info.links.append({ .text = tr("Minecraft %1").arg(pack->mcVersion), .url = {} });
+        QString text = pack->description;
+        if (!pack->mods.isEmpty()) {
+            text += "<h3>" + tr("Mods") + "</h3><ul><li>" + QString(pack->mods).replace(";", "</li><li>") + "</li></ul>";
+        }
+        m_browser->showProject(info, StringUtils::htmlListPatch(text));
         bool currentAdded = false;
 
         for (int i = 0; i < pack->oldVersions.size(); i++) {
@@ -278,7 +292,7 @@ void Page::onPackSelectionChanged(Modpack* pack)
         }
         selected = *pack;
     } else {
-        currentModpackInfo->setHtml("");
+        m_browser->showNothing();
         ui->versionSelectionBox->clear();
         if (isOpened) {
             dialog->setSuggestedPack();
@@ -312,15 +326,12 @@ void Page::onTabChanged(int tab)
     if (tab == 1) {
         currentModel = thirdPartyFilterModel;
         currentList = ui->thirdPartyPackList;
-        currentModpackInfo = ui->thirdPartyPackDescription;
     } else if (tab == 2) {
         currentModel = privateFilterModel;
         currentList = ui->privatePackList;
-        currentModpackInfo = ui->privatePackDescription;
     } else {
         currentModel = publicFilterModel;
         currentList = ui->publicPackList;
-        currentModpackInfo = ui->publicPackDescription;
     }
 
     triggerSearch();

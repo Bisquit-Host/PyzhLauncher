@@ -30,14 +30,14 @@
      </property>
      <layout class="QGridLayout" name="gridLayout_2">
       <item row="7" column="0">
-       <widget class="QCheckBox" name="autodetectJavaCheckBox">
+       <widget class="Switch" name="autodetectJavaCheckBox">
         <property name="text">
          <string>Auto-&amp;detect Java version</string>
         </property>
        </widget>
       </item>
       <item row="8" column="0">
-       <widget class="QCheckBox" name="autodownloadJavaCheckBox">
+       <widget class="Switch" name="autodownloadJavaCheckBox">
         <property name="toolTip">
          <string>Automatically downloads and selects the Java build recommended by Mojang.</string>
         </property>
@@ -115,7 +115,7 @@
        </widget>
       </item>
       <item row="4" column="0">
-       <widget class="QCheckBox" name="skipCompatibilityCheckBox">
+       <widget class="Switch" name="skipCompatibilityCheckBox">
         <property name="toolTip">
          <string>If enabled, the launcher will not check if an instance is compatible with the selected Java version.</string>
         </property>
@@ -175,7 +175,7 @@
        </spacer>
       </item>
       <item row="5" column="0">
-       <widget class="QCheckBox" name="skipWizardCheckBox">
+       <widget class="Switch" name="skipWizardCheckBox">
         <property name="toolTip">
          <string>If enabled, the launcher won't prompt you to choose a Java version if one is not found on startup.</string>
         </property>
@@ -185,7 +185,7 @@
        </widget>
       </item>
       <item row="9" column="0">
-       <widget class="QCheckBox" name="autoupdateJavaCheckBox">
+       <widget class="Switch" name="autoupdateJavaCheckBox">
         <property name="text">
          <string>Auto-update Mojang Java</string>
         </property>
@@ -315,7 +315,7 @@
        </layout>
       </item>
       <item>
-       <widget class="QCheckBox" name="lowMemWarningCheckBox">
+       <widget class="Switch" name="lowMemWarningCheckBox">
         <property name="text">
          <string>Warn when there is not enough free memory</string>
         </property>
@@ -354,6 +354,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>Switch</class>
+   <extends>QCheckBox</extends>
+   <header>ui/widgets/SettingsForm.h</header>
+  </customwidget>
+ </customwidgets>
  <tabstops>
   <tabstop>javaPathTextBox</tabstop>
   <tabstop>javaDetectBtn</tabstop>

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QMainWindow>
+#include <QTimer>
 #include <QSortFilterProxyModel>
 
 #include "Application.h"
@@ -78,6 +79,7 @@ class ExternalResourcesPage : public QMainWindow, public BasePage {
     Ui::ExternalResourcesPage* m_ui = nullptr;
     ResourceFolderModel* m_model;
     QSortFilterProxyModel* m_filterModel = nullptr;
+    QTimer m_updateTimer;
 
     QString m_fileSelectionFilter;
     QString m_viewFilter;

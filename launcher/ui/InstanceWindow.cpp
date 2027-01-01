@@ -37,13 +37,22 @@
 #include "InstanceWindow.h"
 #include "Application.h"
 
+#include <QActionGroup>
 #include <QCloseEvent>
 #include <QHBoxLayout>
+#include <QLabel>
+#include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QScrollBar>
 #include <QTimer>
+#include <QVBoxLayout>
 
+#include "DesktopServices.h"
+#include "ui/MacWindow.h"
+#include "ui/StandardMenus.h"
+#include "ui/widgets/AppBar.h"
+#include "ui/widgets/FlatButton.h"
 #include "ui/widgets/PageContainer.h"
 
 #include "InstancePageProvider.h"
@@ -54,79 +63,124 @@ InstanceWindow::InstanceWindow(MinecraftInstance* instance, QWidget* parent) : Q
 {
     setAttribute(Qt::WA_DeleteOnClose);
 
-    auto icon = APPLICATION->icons()->getIcon(m_instance->iconKey());
-    QString windowTitle = tr("Console window for ") + m_instance->name();
-
-    // Set window properties
-    {
-        setWindowIcon(icon);
-        setWindowTitle(windowTitle);
-    }
+    setWindowTitle(m_instance->name());
+    MacWindow::setUnifiedTitleBar(this);
 
     // Add page container
     {
         auto provider = std::make_shared<InstancePageProvider>(m_instance);
-        m_container = new PageContainer(provider.get(), "console", this);
+        m_container = new PageContainer(provider.get(), "console", this, PageContainer::Style::Window);
         m_container->setParentContainer(this);
         m_container->setSaveOnPageChange(true);
+        m_container->setSections({
+            { tr("Instance"), { "version", "managed_pack", "settings", "notes" } },
+            { tr("Content"), { "mods", "coremods", "nilmods", "resourcepacks", "datapacks", "texturepacks", "shaderpacks" } },
+            { tr("Game"), { "worlds", "servers", "screenshots", "gameoptions" } },
+            { tr("Logs"), { "console", "logs" } },
+        });
         setCentralWidget(m_container);
-        setContentsMargins(0, 0, 0, 0);
     }
 
-    // Add custom buttons to the page container layout.
+    // Instance at the top of the sidebar
     {
-        auto horizontalLayout = new QHBoxLayout(this);
-        horizontalLayout->setObjectName(QStringLiteral("horizontalLayout"));
-        horizontalLayout->setContentsMargins(0, 0, 6, 6);
+        auto* header = new QWidget(this);
+        auto* layout = new QHBoxLayout(header);
+        layout->setContentsMargins(18, 2, 12, 10);
+        layout->setSpacing(10);
+        m_iconLabel = new QLabel(header);
+        m_iconLabel->setFixedSize(36, 36);
+        layout->addWidget(m_iconLabel);
+        auto* texts = new QVBoxLayout();
+        texts->setSpacing(0);
+        m_nameLabel = new QLabel(header);
+        m_nameLabel->setTextFormat(Qt::PlainText);
+        QFont font = m_nameLabel->font();
+        font.setWeight(QFont::DemiBold);
+        m_nameLabel->setFont(font);
+        m_versionLabel = new QLabel(header);
+        m_versionLabel->setForegroundRole(QPalette::PlaceholderText);
+        font = m_versionLabel->font();
+        font.setPointSizeF(font.pointSizeF() - 2);
+        m_versionLabel->setFont(font);
+        for (auto* label : { m_nameLabel, m_versionLabel }) {
+            label->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+        }
+        texts->addStretch();
+        texts->addWidget(m_nameLabel);
+        texts->addWidget(m_versionLabel);
+        texts->addStretch();
+        layout->addLayout(texts, 1);
+        m_container->setSidebarHeader(header);
 
-        auto btnHelp = new QPushButton(this);
-        btnHelp->setText(tr("Help"));
-        horizontalLayout->addWidget(btnHelp);
-        connect(btnHelp, &QPushButton::clicked, m_container, &PageContainer::help);
+        updateHeader();
+        connect(m_instance, &BaseInstance::propertiesChanged, this, &InstanceWindow::updateHeader);
+        connect(m_instance, &MinecraftInstance::componentSummaryChanged, this, &InstanceWindow::updateHeader);
+    }
 
-        auto spacer = new QSpacerItem(40, 20, QSizePolicy::Expanding, QSizePolicy::Minimum);
-        horizontalLayout->addSpacerItem(spacer);
-
-        m_launchButton = new QToolButton(this);
-        m_launchButton->setText(tr("&Launch"));
-        m_launchButton->setToolTip(tr("Launch the instance"));
-        m_launchButton->setPopupMode(QToolButton::MenuButtonPopup);
-        m_launchButton->setMinimumWidth(80);  // HACK!!
-        horizontalLayout->addWidget(m_launchButton);
-        connect(m_launchButton, &QPushButton::clicked, this, [this] { APPLICATION->launch(m_instance); });
-
-        m_restartButton = new QPushButton(this);
-        m_restartButton->setText(tr("&Restart"));
+    // Buttons
+    {
+        auto* bar = m_container->appBar();
+        m_restartButton = new FlatButton(FlatButton::Kind::Ghost, "restart", {}, bar);
         m_restartButton->setToolTip(tr("Restart the running instance"));
-        horizontalLayout->addWidget(m_restartButton);
-        connect(m_restartButton, &QPushButton::clicked, this, &InstanceWindow::restartInstance);
+        m_restartButton->setAccessibleName(tr("Restart"));
+        bar->addWidget(m_restartButton);
+        connect(m_restartButton, &FlatButton::clicked, this, &InstanceWindow::restartInstance);
 
-        m_restartButton->hide();
-
-        m_killButton = new QPushButton(this);
-        m_killButton->setText(tr("&Kill"));
+        m_killButton = new FlatButton(FlatButton::Kind::Secondary, "stop", tr("Stop"), bar);
         m_killButton->setToolTip(tr("Kill the running instance"));
-        m_killButton->setShortcut(QKeySequence(tr("Ctrl+K")));
-        horizontalLayout->addWidget(m_killButton);
-        connect(m_killButton, &QPushButton::clicked, this, [this] { APPLICATION->kill(m_instance); });
+        m_killButton->setDanger(true);
+        bar->addWidget(m_killButton);
+        connect(m_killButton, &FlatButton::clicked, this, [this] { APPLICATION->kill(m_instance); });
+
+        m_launchButton = new FlatButton(FlatButton::Kind::Primary, "launch", tr("Play"), bar);
+        m_launchMenu = new QMenu(this);
+        m_launchButton->setMenu(m_launchMenu, true);
+        bar->addWidget(m_launchButton);
+        connect(m_launchButton, &FlatButton::clicked, this, &InstanceWindow::launch);
+        connect(m_launchMenu, &QMenu::aboutToShow, this, [this] {
+            qDeleteAll(m_launchMenu->findChildren<QMenu*>(Qt::FindDirectChildrenOnly));
+            qDeleteAll(m_launchMenu->findChildren<QActionGroup*>(Qt::FindDirectChildrenOnly));
+            m_launchMenu->clear();
+            m_instance->populateLaunchMenu(m_launchMenu);
+            for (auto* action : m_launchMenu->actions()) {
+                action->setShortcutContext(Qt::WidgetShortcut);  // handled below
+            }
+        });
 
         updateButtons();
-
-        m_closeButton = new QPushButton(this);
-        m_closeButton->setText(tr("Close"));
-        horizontalLayout->addWidget(m_closeButton);
-        connect(m_closeButton, &QPushButton::clicked, this, &QMainWindow::close);
-
-        m_container->addButtons(horizontalLayout);
-
         connect(m_instance, &BaseInstance::profilerChanged, this, &InstanceWindow::updateButtons);
         connect(APPLICATION, &Application::globalSettingsApplied, this, &InstanceWindow::updateButtons);
     }
 
+    // Menu bar and shortcuts
+    {
+        auto* play = new QAction(tr("&Play"), this);
+        play->setShortcuts({ QKeySequence(tr("Ctrl+Return")), QKeySequence::Open });
+        connect(play, &QAction::triggered, this, &InstanceWindow::launch);
+        auto* stop = new QAction(tr("&Stop"), this);
+        stop->setShortcut(QKeySequence(tr("Ctrl+K")));
+        connect(stop, &QAction::triggered, this, [this] {
+            if (m_instance->isRunning()) {
+                APPLICATION->kill(m_instance);
+            }
+        });
+        auto* folder = new QAction(tr("Open &Folder"), this);
+        folder->setShortcut(QKeySequence(tr("Ctrl+Shift+F")));
+        connect(folder, &QAction::triggered, this, [this] { DesktopServices::openPath(QFileInfo(m_instance->gameRoot()), true); });
+        auto* help = new QAction(tr("&Help for This Page"), this);
+        help->setShortcut(QKeySequence::HelpContents);
+        connect(help, &QAction::triggered, m_container, &PageContainer::help);
+        const QList<QAction*> actions{ play, stop, folder, help };
+        addActions(actions);
+        if (auto* fileMenu = StandardMenus::install(this, QT_TRANSLATE_NOOP("StandardMenus", "&Instance"))) {
+            fileMenu->insertActions(fileMenu->actions().constFirst(), actions);
+        }
+    }
+
     // restore window state
     {
-        auto base64State = APPLICATION->settings()->get("ConsoleWindowState").toString().toUtf8();
-        restoreState(QByteArray::fromBase64(base64State));
+        setMinimumSize(640, 420);
+        resize(1000, 700);
         auto base64Geometry = APPLICATION->settings()->get("ConsoleWindowGeometry").toString().toUtf8();
         restoreGeometry(QByteArray::fromBase64(base64Geometry));
     }
@@ -165,19 +219,28 @@ void InstanceWindow::updateButtons()
     const bool running = m_instance->isRunning();
 
     m_launchButton->setVisible(!running);
-    m_restartButton->setVisible(running);
-
     m_launchButton->setEnabled(m_instance->canLaunch());
+    m_restartButton->setVisible(running);
     m_restartButton->setEnabled(running && !m_restartQueued);
-    m_killButton->setEnabled(running);
+    m_killButton->setVisible(running);
+}
 
-    QMenu* launchMenu = m_launchButton->menu();
-    if (launchMenu)
-        launchMenu->clear();
-    else
-        launchMenu = new QMenu(this);
-    m_instance->populateLaunchMenu(launchMenu);
-    m_launchButton->setMenu(launchMenu);
+void InstanceWindow::updateHeader()
+{
+    const auto icon = APPLICATION->icons()->getIcon(m_instance->iconKey());
+    setWindowIcon(icon);
+    setWindowTitle(m_instance->name());
+    m_iconLabel->setPixmap(icon.pixmap(QSize(36, 36), devicePixelRatio()));
+    m_nameLabel->setText(m_instance->name());
+    m_nameLabel->setToolTip(m_instance->name());
+    m_versionLabel->setText(m_instance->componentSummary().toString());
+}
+
+void InstanceWindow::launch()
+{
+    if (m_instance->canLaunch()) {
+        APPLICATION->launch(m_instance);
+    }
 }
 
 void InstanceWindow::instanceLaunchTaskChanged(LaunchTask* proc)
@@ -230,7 +293,6 @@ void InstanceWindow::closeEvent(QCloseEvent* event)
         return;
     }
 
-    APPLICATION->settings()->set("ConsoleWindowState", QString::fromUtf8(saveState().toBase64()));
     APPLICATION->settings()->set("ConsoleWindowGeometry", QString::fromUtf8(saveGeometry().toBase64()));
     emit isClosing();
     // HACK: avoid double apply, since closing also causes a deactivate

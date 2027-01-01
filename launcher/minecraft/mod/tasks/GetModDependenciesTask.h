@@ -32,11 +32,11 @@
 #include "modplatform/ResourceAPI.h"
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
-#include "tasks/SequentialTask.h"
+#include "tasks/ConcurrentTask.h"
 #include "tasks/Task.h"
 #include "ui/pages/modplatform/ModModel.h"
 
-class GetModDependenciesTask : public SequentialTask {
+class GetModDependenciesTask : public ConcurrentTask {
     Q_OBJECT
    public:
     using Ptr = shared_qobject_ptr<GetModDependenciesTask>;
@@ -86,7 +86,8 @@ class GetModDependenciesTask : public SequentialTask {
     QList<std::shared_ptr<PackDependency>> m_packDependencies;
     QList<std::shared_ptr<Metadata::ModStruct>> m_mods;
     QList<std::shared_ptr<PackDependency>> m_selected;
-    QStringList m_modsFileNames;
+    QSet<QString> m_modsFileNames;       ///< normalized
+    QSet<QString> m_modsLooseFileNames;  ///< without digits as well
 
     Version m_version;
     QSet<ModLoaderType> m_loaderType;

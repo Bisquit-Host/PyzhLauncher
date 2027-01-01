@@ -73,6 +73,7 @@
 #include "ui/pages/modplatform/legacy_ftb/Page.h"
 #include "ui/pages/modplatform/modrinth/ModrinthPage.h"
 #include "ui/pages/modplatform/technic/TechnicPage.h"
+#include "ui/widgets/FlatButton.h"
 #include "ui/widgets/PageContainer.h"
 
 NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
@@ -82,6 +83,9 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     : QDialog(parent), ui(new Ui::NewInstanceDialog), m_instIconKey("default")
 {
     ui->setupUi(this);
+    ui->verticalLayout->setContentsMargins(20, 18, 20, 18);
+    ui->verticalLayout->setSpacing(18);
+    ui->gridLayout_2->setHorizontalSpacing(10);
 
     ui->instNameTextBox->installEventFilter(this);
 
@@ -108,13 +112,14 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 
     // NOTE: m_buttons must be initialized before PageContainer, because it indirectly accesses m_buttons through setSuggestedPack! Do not
     // move this below.
-    m_buttons = new QDialogButtonBox(QDialogButtonBox::Help | QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    m_buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
 
     m_container = new PageContainer(this, {}, this);
     m_container->useSidebarStyle(false);
     m_container->setSizePolicy(QSizePolicy::Policy::Preferred, QSizePolicy::Policy::Expanding);
     m_container->layout()->setContentsMargins(0, 0, 0, 0);
-    ui->verticalLayout->insertWidget(2, m_container);
+    m_container->hideHeader();
+    ui->verticalLayout->addWidget(m_container, 1);
 
     m_copyTemplateDirCheckbox = new QCheckBox(this);
     m_copyTemplateDirCheckbox->setText(tr("Use instance template"));
@@ -122,11 +127,9 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     QString templateDir = APPLICATION->settings()->get("TemplateDir").toString();
     if (templateDir.isEmpty() || !QDir(templateDir).exists()) {
         m_copyTemplateDirCheckbox->setChecked(false);
-        m_copyTemplateDirCheckbox->setEnabled(false);
-        m_copyTemplateDirCheckbox->setToolTip(tr("Template directory does not exist."));
+        m_copyTemplateDirCheckbox->hide();  // there's nothing to choose
     } else {
         m_copyTemplateDirCheckbox->setChecked(true);
-        m_copyTemplateDirCheckbox->setEnabled(true);
 
 #ifdef Q_OS_WIN
         // iterate over files in template directory to only show symlink disclamier when symlinks are actually present
@@ -146,12 +149,18 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 #endif
     }
 
-    auto* checkboxButtonsContainer = new QVBoxLayout(this);
-    checkboxButtonsContainer->addWidget(m_copyTemplateDirCheckbox);
-    checkboxButtonsContainer->setAlignment(m_copyTemplateDirCheckbox, Qt::AlignRight);
+    auto* help = new FlatButton(FlatButton::Kind::Ghost, "help", {}, this);
+    help->setToolTip(tr("Help"));
+    help->setAccessibleName(help->toolTip());
+    connect(help, &FlatButton::clicked, m_container, &PageContainer::help);
 
-    checkboxButtonsContainer->addWidget(m_buttons);
-    m_container->addButtons(checkboxButtonsContainer);
+    auto* footer = new QHBoxLayout();
+    footer->setSpacing(12);
+    footer->addWidget(help);
+    footer->addWidget(m_copyTemplateDirCheckbox);
+    footer->addStretch();
+    footer->addWidget(m_buttons);
+    ui->verticalLayout->addLayout(footer);
 
     connect(m_container, &PageContainer::selectedPageChanged, this, [this](BasePage* /*previous*/, BasePage* /*selected*/) {
         m_buttons->button(QDialogButtonBox::Ok)->setEnabled(m_creationTask && !instName().isEmpty());
@@ -162,7 +171,7 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     auto* okButton = m_buttons->button(QDialogButtonBox::Ok);
     okButton->setDefault(true);
     okButton->setAutoDefault(true);
-    okButton->setText(tr("OK"));
+    okButton->setText(tr("Create"));
     connect(okButton, &QPushButton::clicked, this, &NewInstanceDialog::accept);
 
     auto* cancelButton = m_buttons->button(QDialogButtonBox::Cancel);
@@ -170,12 +179,6 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
     cancelButton->setAutoDefault(false);
     cancelButton->setText(tr("Cancel"));
     connect(cancelButton, &QPushButton::clicked, this, &NewInstanceDialog::reject);
-
-    auto* helpButton = m_buttons->button(QDialogButtonBox::Help);
-    helpButton->setDefault(false);
-    helpButton->setAutoDefault(false);
-    helpButton->setText(tr("Help"));
-    connect(helpButton, &QPushButton::clicked, m_container, &PageContainer::help);
 
     if (!url.isEmpty()) {
         QUrl actualUrl(url);
@@ -196,12 +199,13 @@ NewInstanceDialog::NewInstanceDialog(const QString& initialGroup,
 
     updateDialogState();
 
+    resize(1040, 720);
     if (APPLICATION->settings()->get("NewInstanceGeometry").isValid()) {
         restoreGeometry(QByteArray::fromBase64(APPLICATION->settings()->get("NewInstanceGeometry").toString().toUtf8()));
     } else {
         auto* screen = parent->screen();
         auto geometry = screen->availableSize();
-        resize(width(), qMin(geometry.height() - 50, 710));
+        resize(width(), qMin(geometry.height() - 50, 720));
     }
 
     connect(m_container, &PageContainer::selectedPageChanged, this, &NewInstanceDialog::selectedPageChanged);

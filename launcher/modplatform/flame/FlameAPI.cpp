@@ -34,35 +34,41 @@ std::pair<Task::Ptr, QByteArray*> FlameAPI::matchFingerprints(const QList<uint>&
     return { netJob, response };
 }
 
+void FlameAPI::loadModFileChangelog(int modId, int fileId, QObject* context, std::function<void(const QString&)> callback)
+{
+    auto netJob = makeShared<NetJob>(QString("Flame::FileChangelog"), APPLICATION->network());
+    netJob->setAskRetry(false);
+    auto [action, response] =
+        Net::ApiRequest::makeByteArray(QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/files/%2/changelog").arg(modId).arg(fileId));
+    netJob->addNetAction(action);
+
+    // it keeps itself alive until it's done
+    QObject::connect(netJob.get(), &NetJob::finished, context, [netJob, response, callback = std::move(callback)]() mutable {
+        QString changelog;
+        if (netJob->wasSuccessful()) {
+            if (auto doc = Json::requireDocument(*response, "Flame::FileChangelog"); doc) {
+                changelog = doc->object()["data"].toString();
+            } else {
+                qWarning() << "Error while parsing JSON response from Flame::FileChangelog:" << doc.error();
+                qWarning() << *response;
+            }
+        }
+        netJob->disconnect();
+        const auto done = std::exchange(callback, nullptr);
+        done(changelog);
+    });
+    netJob->start();
+}
+
 QString FlameAPI::getModFileChangelog(int modId, int fileId)
 {
     QEventLoop lock;
     QString changelog;
-
-    auto netJob = makeShared<NetJob>(QString("Flame::FileChangelog"), APPLICATION->network());
-    auto [action, response] = Net::ApiRequest::makeByteArray(
-        QString(BuildConfig.FLAME_BASE_URL + "/mods/%1/files/%2/changelog")
-            .arg(QString::fromStdString(std::to_string(modId)), QString::fromStdString(std::to_string(fileId))));
-    netJob->addNetAction(action);
-
-    QObject::connect(netJob.get(), &NetJob::succeeded, netJob.get(), [&netJob, response, &changelog] {
-        auto doc = Json::requireDocument(*response, "Flame::FileChangelog");
-        if (!doc) {
-            qWarning() << "Error while parsing JSON response from Flame::FileChangelog:" << doc.error();
-            qWarning() << *response;
-
-            netJob->failed(doc.error());
-            return;
-        }
-
-        changelog = doc->object()["data"].toString();
+    loadModFileChangelog(modId, fileId, &lock, [&lock, &changelog](const QString& text) {
+        changelog = text;
+        lock.quit();
     });
-
-    QObject::connect(netJob.get(), &NetJob::finished, &lock, &QEventLoop::quit);
-
-    netJob->start();
     lock.exec();
-
     return changelog;
 }
 

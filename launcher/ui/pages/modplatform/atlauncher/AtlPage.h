@@ -48,6 +48,7 @@ class AtlPage;
 }
 
 class NewInstanceDialog;
+class PackBrowser;
 
 class AtlPage : public QWidget, public ModpackProviderBasePage {
     Q_OBJECT
@@ -56,7 +57,7 @@ class AtlPage : public QWidget, public ModpackProviderBasePage {
     explicit AtlPage(NewInstanceDialog* dialog, QWidget* parent = 0);
     virtual ~AtlPage();
     virtual QString displayName() const override { return "ATLauncher"; }
-    virtual QIcon icon() const override { return QIcon::fromTheme("atlauncher"); }
+    virtual QIcon icon() const override { return QIcon::fromTheme("brand-atlauncher"); }
     virtual QString id() const override { return "atl"; }
     virtual QString helpPage() const override { return "ATL-platform"; }
     virtual bool shouldDisplay() const override;
@@ -90,4 +91,6 @@ class AtlPage : public QWidget, public ModpackProviderBasePage {
     QString selectedVersion;
 
     bool initialized = false;
+
+    PackBrowser* m_browser = nullptr;
 };

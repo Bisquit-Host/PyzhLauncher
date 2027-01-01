@@ -36,19 +36,29 @@
 #include "LogView.h"
 #include <QScrollBar>
 #include <QTextBlock>
-#include <QTextDocumentFragment>
+#include <limits>
+
+namespace {
+/// Long logs are added in several steps to keep everything responsive
+constexpr int s_linesAtOnce = 5000;
+constexpr int s_updateInterval = 33;
+}  // namespace
 
 LogView::LogView(QWidget* parent) : QPlainTextEdit(parent)
 {
     setWordWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
-    m_defaultFormat = new QTextCharFormat(currentCharFormat());
+    m_defaultFormat = currentCharFormat();
     setUndoRedoEnabled(false);
+
+    m_timer.setSingleShot(true);
+    connect(&m_timer, &QTimer::timeout, this, [this] {
+        if (isVisible()) {
+            addLines(s_linesAtOnce);
+        }
+    });
 }
 
-LogView::~LogView()
-{
-    delete m_defaultFormat;
-}
+LogView::~LogView() = default;
 
 void LogView::setWordWrap(bool wrapping)
 {
@@ -74,14 +84,13 @@ void LogView::setModel(QAbstractItemModel* model)
     if (m_model) {
         disconnect(m_model, &QAbstractItemModel::modelReset, this, &LogView::repopulate);
         disconnect(m_model, &QAbstractItemModel::rowsInserted, this, &LogView::rowsInserted);
-        disconnect(m_model, &QAbstractItemModel::rowsAboutToBeInserted, this, &LogView::rowsAboutToBeInserted);
         disconnect(m_model, &QAbstractItemModel::rowsRemoved, this, &LogView::rowsRemoved);
+        disconnect(m_model, &QAbstractItemModel::destroyed, this, &LogView::modelDestroyed);
     }
     m_model = model;
     if (m_model) {
         connect(m_model, &QAbstractItemModel::modelReset, this, &LogView::repopulate);
         connect(m_model, &QAbstractItemModel::rowsInserted, this, &LogView::rowsInserted);
-        connect(m_model, &QAbstractItemModel::rowsAboutToBeInserted, this, &LogView::rowsAboutToBeInserted);
         connect(m_model, &QAbstractItemModel::rowsRemoved, this, &LogView::rowsRemoved);
         connect(m_model, &QAbstractItemModel::destroyed, this, &LogView::modelDestroyed);
     }
@@ -102,86 +111,134 @@ void LogView::modelDestroyed(QObject* model)
 
 void LogView::repopulate()
 {
-    auto doc = document();
-    doc->clear();
+    document()->clear();
+    m_blocks.clear();
+    m_stale = 0;
+    schedule(0);
+}
+
+void LogView::schedule(int delay)
+{
+    if (m_model && isVisible() && !m_timer.isActive()) {
+        m_timer.start(delay);
+    }
+}
+
+void LogView::showEvent(QShowEvent* event)
+{
+    QPlainTextEdit::showEvent(event);
+    addLines(s_linesAtOnce);
+}
+
+void LogView::rowsInserted([[maybe_unused]] const QModelIndex& parent, [[maybe_unused]] int first, [[maybe_unused]] int last)
+{
+    schedule(s_updateInterval);
+}
+
+void LogView::rowsRemoved([[maybe_unused]] const QModelIndex& parent, int first, int last)
+{
+    // Some of them may not have been added yet
+    m_stale = qMin(m_stale + last - first + 1, static_cast<int>(m_blocks.size()));
+    schedule(s_updateInterval);
+}
+
+void LogView::flush()
+{
+    addLines(std::numeric_limits<int>::max());
+}
+
+void LogView::removeStaleLines()
+{
+    if (m_stale == 0) {
+        return;
+    }
+    if (m_stale == m_blocks.size()) {
+        document()->clear();
+        m_blocks.clear();
+        m_stale = 0;
+        return;
+    }
+    int blocks = 0;
+    for (; m_stale > 0; m_stale--) {
+        blocks += m_blocks.dequeue();
+    }
+    const auto firstKept = document()->findBlockByNumber(blocks);
+    const int lines = firstKept.firstLineNumber();
+    const int position = verticalScrollBar()->value();
+    QTextCursor cursor(document());
+    cursor.setPosition(firstKept.position(), QTextCursor::KeepAnchor);
+    cursor.removeSelectedText();
+    // What's being read stays where it is
+    verticalScrollBar()->setValue(qMax(0, position - lines));
+}
+
+void LogView::addLines(int maxLines)
+{
+    m_timer.stop();
     if (!m_model) {
         return;
     }
-    rowsInserted(QModelIndex(), 0, m_model->rowCount() - 1);
-}
+    auto* bar = verticalScrollBar();
+    const bool atBottom = bar->maximum() - bar->value() <= 1;
 
-void LogView::rowsAboutToBeInserted(const QModelIndex& parent, int first, int last)
-{
-    Q_UNUSED(parent)
-    Q_UNUSED(first)
-    Q_UNUSED(last)
-    QScrollBar* bar = verticalScrollBar();
-    int max_bar = bar->maximum();
-    int val_bar = bar->value();
-    if (m_scroll) {
-        m_scroll = (max_bar - val_bar) <= 1;
-    } else {
-        m_scroll = val_bar == max_bar;
-    }
-}
+    removeStaleLines();
 
-void LogView::rowsInserted(const QModelIndex& parent, int first, int last)
-{
-    QTextDocument document;
-    QTextCursor cursor(&document);
-
-    cursor.movePosition(QTextCursor::End);
-    cursor.beginEditBlock();
-    for (int i = first; i <= last; i++) {
-        auto idx = m_model->index(i, 0, parent);
-        auto text = m_model->data(idx, Qt::DisplayRole).toString();
-        QTextCharFormat format(*m_defaultFormat);
-        auto font = m_model->data(idx, Qt::FontRole);
-        if (font.isValid()) {
+    const int first = static_cast<int>(m_blocks.size());
+    const int count = m_model->rowCount();
+    const int end = count - first > maxLines ? first + maxLines : count;
+    if (first < end) {
+        QTextCharFormat format(m_defaultFormat);
+        // It's the same for all lines
+        if (const auto font = m_model->data(m_model->index(first, 0), Qt::FontRole); font.isValid()) {
             format.setFont(font.value<QFont>());
         }
-        auto fg = m_model->data(idx, Qt::ForegroundRole);
-        if (fg.isValid() && m_colorLines) {
-            format.setForeground(fg.value<QColor>());
+        QColor foreground;
+        QColor background;
+
+        QTextCursor cursor(document());
+        cursor.movePosition(QTextCursor::End);
+        cursor.beginEditBlock();
+        int blocks = document()->blockCount();
+        for (int i = first; i < end; i++) {
+            const auto index = m_model->index(i, 0);
+            if (m_colorLines) {
+                const auto newForeground = m_model->data(index, Qt::ForegroundRole).value<QColor>();
+                const auto newBackground = m_model->data(index, Qt::BackgroundRole).value<QColor>();
+                if (newForeground != foreground || newBackground != background) {
+                    foreground = newForeground;
+                    background = newBackground;
+                    foreground.isValid() ? format.setForeground(foreground) : format.clearForeground();
+                    background.isValid() ? format.setBackground(background) : format.clearBackground();
+                }
+            }
+            cursor.insertText(m_model->data(index, Qt::DisplayRole).toString(), format);
+            cursor.insertBlock();
+            const int newBlocks = document()->blockCount();
+            m_blocks.enqueue(newBlocks - blocks);
+            blocks = newBlocks;
         }
-        auto bg = m_model->data(idx, Qt::BackgroundRole);
-        if (bg.isValid() && m_colorLines) {
-            format.setBackground(bg.value<QColor>());
-        }
-        cursor.insertText(text, format);
-        cursor.insertBlock();
+        cursor.endEditBlock();
     }
-    cursor.endEditBlock();
 
-    QTextDocumentFragment fragment(&document);
-    QTextCursor workCursor = textCursor();
-    workCursor.movePosition(QTextCursor::End);
-    workCursor.insertFragment(fragment);
-
-    if (m_scroll && !m_scrolling) {
-        m_scrolling = true;
-        QMetaObject::invokeMethod(this, "scrollToBottom", Qt::QueuedConnection);
+    if (atBottom) {
+        bar->setValue(bar->maximum());
     }
-}
-
-void LogView::rowsRemoved(const QModelIndex& parent, int first, int last)
-{
-    // TODO: some day... maybe
-    Q_UNUSED(parent)
-    Q_UNUSED(first)
-    Q_UNUSED(last)
+    if (end < count) {
+        schedule(0);
+    }
 }
 
 void LogView::scrollToBottom()
 {
-    m_scrolling = false;
-    verticalScrollBar()->setSliderPosition(verticalScrollBar()->maximum());
+    flush();
+    verticalScrollBar()->setValue(verticalScrollBar()->maximum());
 }
 
 void LogView::findNext(const QString& what, bool reverse)
 {
     if (what.isEmpty())
         return;
+    flush();
 
     const QTextDocument::FindFlags flags(reverse ? QTextDocument::FindBackward : 0);
 

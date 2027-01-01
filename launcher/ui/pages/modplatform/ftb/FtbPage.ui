@@ -34,7 +34,7 @@
    <item row="1" column="0">
     <widget class="QLineEdit" name="searchEdit">
      <property name="placeholderText">
-      <string>Search and filter...</string>
+      <string>Search for modpacks...</string>
      </property>
      <property name="clearButtonEnabled">
       <bool>true</bool>

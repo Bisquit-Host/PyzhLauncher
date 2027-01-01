@@ -351,6 +351,7 @@ void ResourceModel::clearData()
 void ResourceModel::runSearchJob(const Task::Ptr& ptr)
 {
     m_currentSearchJob.reset(ptr);  // clean up first
+    emit searchStateChanged(true);
     m_currentSearchJob->start();
 }
 void ResourceModel::runInfoJob(Task::Ptr ptr)
@@ -458,6 +459,7 @@ void ResourceModel::searchRequestSucceeded(const QList<ModPlatform::IndexedPack>
         m_nextSearchOffset += ResourceAPI::SearchPageSize;
         m_searchState = SearchState::CanFetchMore;
     }
+    emit searchStateChanged(false);
 
     // When you have a Qt build with assertions turned on, proceeding here will abort the application
     if (filteredNewList.size() == 0) {
@@ -472,6 +474,7 @@ void ResourceModel::searchRequestSucceeded(const QList<ModPlatform::IndexedPack>
 void ResourceModel::searchRequestForOneSucceeded(const ModPlatform::IndexedPack::Ptr& pack)
 {
     m_searchState = SearchState::Finished;
+    emit searchStateChanged(false);
 
     beginInsertRows(QModelIndex(), static_cast<int>(m_packs.size()), static_cast<int>(m_packs.size()));
     m_packs.append(pack);
@@ -502,6 +505,7 @@ void ResourceModel::searchRequestFailed([[maybe_unused]] const QString& reason, 
         search();
     } else {
         m_searchState = SearchState::Finished;
+        emit searchStateChanged(false);
     }
 }
 

@@ -61,9 +61,6 @@ ShaderPackPage::ShaderPackPage(MinecraftInstance* instance, ShaderPackFolderMode
 
     auto* updateMenu = new QMenu(this);
 
-    auto* update = updateMenu->addAction(m_ui->actionUpdateItem->text());
-    connect(update, &QAction::triggered, this, &ShaderPackPage::updateShaderPacks);
-
     updateMenu->addAction(m_ui->actionResetItemMetadata);
     connect(m_ui->actionResetItemMetadata, &QAction::triggered, this, &ShaderPackPage::deleteShaderPackMetadata);
 
@@ -75,6 +72,7 @@ ShaderPackPage::ShaderPackPage(MinecraftInstance* instance, ShaderPackFolderMode
 
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+    m_ui->actionsToolbar->setPrimaryActions({ m_ui->actionDownloadItem, m_ui->actionUpdateItem, m_ui->actionAddItem });
 }
 
 void ShaderPackPage::downloadShaderPack()
@@ -90,9 +88,8 @@ void ShaderPackPage::downloadDialogFinished(int result)
 {
     if (result != 0) {
         ConcurrentTask tasks("Download Shader Packs", APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt());
-        connect(&tasks, &Task::failed, this, [this](const QString& reason) {
-            CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
-        });
+        connect(&tasks, &Task::failed, this,
+                [this](const QString& reason) { CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show(); });
         connect(&tasks, &Task::succeeded, this, [this, &tasks]() {
             QStringList warnings = tasks.warnings();
             if (warnings.count()) {
@@ -109,6 +106,8 @@ void ShaderPackPage::downloadDialogFinished(int result)
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 
@@ -167,9 +166,8 @@ void ShaderPackPage::updateShaderPacks()
 
     if (updateDialog.exec() != 0) {
         ConcurrentTask tasks("Download Shader Packs", APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt());
-        connect(&tasks, &Task::failed, this, [this](const QString& reason) {
-            CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
-        });
+        connect(&tasks, &Task::failed, this,
+                [this](const QString& reason) { CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show(); });
         connect(&tasks, &Task::succeeded, this, [this, &tasks]() {
             QStringList warnings = tasks.warnings();
             if (warnings.count()) {
@@ -182,6 +180,8 @@ void ShaderPackPage::updateShaderPacks()
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 

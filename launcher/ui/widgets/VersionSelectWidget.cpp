@@ -26,7 +26,6 @@ VersionSelectWidget::VersionSelectWidget(QWidget* parent) : QWidget(parent)
     listView->setAlternatingRowColors(true);
     listView->setRootIsDecorated(false);
     listView->setItemsExpandable(false);
-    listView->setWordWrap(true);
     listView->header()->setCascadingSectionResizes(true);
     listView->header()->setStretchLastSection(false);
     listView->setModel(m_proxyModel);
@@ -108,6 +107,11 @@ bool VersionSelectWidget::eventFilter(QObject* watched, QEvent* event)
 void VersionSelectWidget::initialize(BaseVersionList* vlist, bool forceLoad)
 {
     m_vlist = vlist;
+    // Paths of Java installations need the space. For everything else it'd only mean measuring hundreds of rows for every typed letter.
+    const bool multiLine = vlist->providesRoles().contains(BaseVersionList::PathRole);
+    listView->setWordWrap(multiLine);
+    listView->setUniformRowHeights(!multiLine);
+    listView->header()->setResizeContentsPrecision(multiLine ? 1000 : 0);
     m_proxyModel->setSourceModel(vlist);
     listView->header()->setSectionResizeMode(QHeaderView::ResizeToContents);
     listView->header()->setSectionResizeMode(resizeOnColumn, QHeaderView::Stretch);

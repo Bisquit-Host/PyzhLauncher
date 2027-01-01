@@ -51,19 +51,21 @@ class ListModel : public QAbstractListModel {
 
     void getLogo(const QString& logo, const QString& logoUrl, LogoCallback callback);
 
-    [[nodiscard]] bool isMakingRequest() const { return m_jobPtr.get(); }
+    [[nodiscard]] bool isMakingRequest() const { return m_jobPtr || !m_packJobs.isEmpty(); }
     [[nodiscard]] bool wasAborted() const { return m_aborted; }
 
    private slots:
     void requestFinished(QByteArray* responsePtr);
     void requestFailed(QString reason);
 
-    void requestPack();
-    void packRequestFinished(QByteArray* responsePtr);
-    void packRequestFailed(QString reason);
+    void requestPacks();
+    void packRequestFinished(int id, QByteArray* responsePtr);
 
     void logoFailed(QString logo);
     void logoLoaded(QString logo);
+
+   signals:
+    void requestEnded();
 
    private:
     void requestLogo(QString file, QString url);
@@ -73,9 +75,10 @@ class ListModel : public QAbstractListModel {
 
     QList<FTB::Modpack> m_modpacks;
     LogoMap m_logoMap;
+    QHash<QString, LogoCallback> m_waitingCallbacks;
 
     NetJob::Ptr m_jobPtr;
-    int m_currentPack;
+    QHash<int, NetJob::Ptr> m_packJobs;
     QList<int> m_remainingPacks;
 };
 

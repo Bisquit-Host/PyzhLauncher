@@ -48,10 +48,10 @@
 #include "StringUtils.h"
 #include "modplatform/flame/FlameAPI.h"
 #include "ui/dialogs/NewInstanceDialog.h"
-#include "ui/widgets/ProjectItem.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 FlamePage::FlamePage(NewInstanceDialog* dialog, QWidget* parent)
-    : QWidget(parent), m_ui(new Ui::FlamePage), m_dialog(dialog), m_listModel(new Flame::ListModel(this)), m_fetchProgress(this, false)
+    : QWidget(parent), m_ui(new Ui::FlamePage), m_dialog(dialog), m_listModel(new Flame::ListModel(this))
 {
     m_ui->setupUi(this);
 
@@ -72,12 +72,6 @@ FlamePage::FlamePage(NewInstanceDialog* dialog, QWidget* parent)
         m_searchTimer.start(350);
     });
 
-    m_fetchProgress.hideIfInactive(true);
-    m_fetchProgress.setFixedHeight(24);
-    m_fetchProgress.progressFormat("");
-
-    m_ui->verticalLayout->insertWidget(2, &m_fetchProgress);
-
     // index is used to set the sorting with the curseforge api
     m_ui->sortByBox->addItem(tr("Sort by Featured"));
     m_ui->sortByBox->addItem(tr("Sort by Popularity"));
@@ -90,9 +84,16 @@ FlamePage::FlamePage(NewInstanceDialog* dialog, QWidget* parent)
     connect(m_ui->packView->selectionModel(), &QItemSelectionModel::currentChanged, this, &FlamePage::onSelectionChanged);
     connect(m_ui->versionSelectionBox, &QComboBox::currentIndexChanged, this, &FlamePage::onVersionSelectionChanged);
 
-    m_ui->packView->setItemDelegate(new ProjectItemDelegate(this));
     m_ui->packDescription->setMetaEntry("FlamePacks");
     createFilterWidget();
+    m_browser = new PackBrowser(this, { .search = m_ui->searchEdit,
+                                        .actions = { m_ui->sortByBox },
+                                        .filterButton = m_ui->filterButton,
+                                        .filters = m_filterWidget.get(),
+                                        .views = { m_ui->packView },
+                                        .version = m_ui->versionSelectionBox,
+                                        .description = m_ui->packDescription,
+                                        .note = m_ui->label_2 });
 }
 
 FlamePage::~FlamePage()
@@ -112,6 +113,9 @@ void FlamePage::retranslate()
 
 void FlamePage::openedImpl()
 {
+    if (!m_categoriesTask->isRunning() && !m_categoriesTask->isFinished()) {
+        m_categoriesTask->start();
+    }
     suggestCurrent();
     triggerSearch();
 }
@@ -124,7 +128,7 @@ void FlamePage::triggerSearch()
     m_ui->versionSelectionBox->clear();
     bool filterChanged = m_filterWidget->changed();
     m_listModel->searchWithTerm(m_ui->searchEdit->text(), m_ui->sortByBox->currentIndex(), m_filterWidget->getFilter(), filterChanged);
-    m_fetchProgress.watch(m_listModel->activeSearchJob().get());
+    m_browser->watch(m_listModel->activeSearchJob().get());
 }
 
 void FlamePage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelIndex prev)
@@ -174,7 +178,7 @@ void FlamePage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelInde
 
             // TODO: Check whether it's a connection issue or the project disabled 3rd-party distribution.
             if (m_current->versionsLoaded && m_ui->versionSelectionBox->count() < 1) {
-                m_ui->versionSelectionBox->addItem(tr("No version is available!"), -1);
+                m_ui->versionSelectionBox->addItem(tr("No compatible version"), -1);
             }
             suggestCurrent();
         };
@@ -189,7 +193,7 @@ void FlamePage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelInde
         netJob->start();
     } else {
         for (const auto& version : m_current->versions) {
-            m_ui->versionSelectionBox->addItem(version.version, QVariant(version.downloadUrl));
+            m_ui->versionSelectionBox->addItem(version.getVersionDisplayString(), QVariant(version.downloadUrl));
         }
 
         suggestCurrent();
@@ -197,7 +201,7 @@ void FlamePage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelInde
 
     // TODO: Check whether it's a connection issue or the project disabled 3rd-party distribution.
     if (m_current->versionsLoaded && m_ui->versionSelectionBox->count() < 1) {
-        m_ui->versionSelectionBox->addItem(tr("No version is available!"), -1);
+        m_ui->versionSelectionBox->addItem(tr("No compatible version"), -1);
     }
 
     if (!m_current->extraDataLoaded) {
@@ -273,53 +277,11 @@ void FlamePage::onVersionSelectionChanged(int index)
 
 void FlamePage::updateUi()
 {
-    QString text = "";
-    QString name = m_current->name;
-
-    if (m_current->websiteUrl.isEmpty()) {
-        text = name;
-    } else {
-        text = "<a href=\"" + m_current->websiteUrl + "\">" + name + "</a>";
-    }
-    if (!m_current->authors.empty()) {
-        auto authorToStr = [](ModPlatform::ModpackAuthor& author) {
-            if (author.url.isEmpty()) {
-                return author.name;
-            }
-            return QString("<a href=\"%1\">%2</a>").arg(author.url, author.name);
-        };
-        QStringList authorStrs;
-        for (auto& author : m_current->authors) {
-            authorStrs.push_back(authorToStr(author));
-        }
-        text += "<br>" + tr(" by ") + authorStrs.join(", ");
-    }
-
-    if (m_current->extraDataLoaded) {
-        if (!m_current->extraData.issuesUrl.isEmpty() || !m_current->extraData.sourceUrl.isEmpty() ||
-            !m_current->extraData.wikiUrl.isEmpty()) {
-            text += "<br><br>" + tr("External links:") + "<br>";
-        }
-
-        if (!m_current->extraData.issuesUrl.isEmpty()) {
-            text += "- " + tr("Issues: <a href=%1>%1</a>").arg(m_current->extraData.issuesUrl) + "<br>";
-        }
-        if (!m_current->extraData.wikiUrl.isEmpty()) {
-            text += "- " + tr("Wiki: <a href=%1>%1</a>").arg(m_current->extraData.wikiUrl) + "<br>";
-        }
-        if (!m_current->extraData.sourceUrl.isEmpty()) {
-            text += "- " + tr("Source code: <a href=%1>%1</a>").arg(m_current->extraData.sourceUrl) + "<br>";
-        }
-    }
-
-    if (m_current->extraDataLoaded && !m_current->extraData.body.isEmpty()) {
-        text += "<hr>";
-        text += m_current->extraData.body;
-    }
-
-    m_ui->packDescription->setHtml(StringUtils::htmlListPatch(text + m_current->description));
-    m_ui->packDescription->flush();
+    const auto& body = m_current->extraData.body;
+    m_browser->showProject(ProjectHeader::infoFor(*m_current, displayName()),
+                           StringUtils::htmlListPatch(body.isEmpty() ? m_current->description : body));
 }
+
 QString FlamePage::getSerachTerm() const
 {
     return m_ui->searchEdit->text();
@@ -340,8 +302,6 @@ void FlamePage::createFilterWidget()
         old->deleteLater();
     }
 
-    connect(m_ui->filterButton, &QPushButton::clicked, this, [this] { m_filterWidget->setHidden(!m_filterWidget->isHidden()); });
-
     connect(m_filterWidget.get(), &ModFilterWidget::filterChanged, this, &FlamePage::triggerSearch);
     auto [task, response] = FlameAPI::getCategories(ModPlatform::ResourceType::Modpack);
     m_categoriesTask = task;
@@ -349,5 +309,4 @@ void FlamePage::createFilterWidget()
         auto categories = FlameAPI::get().loadModCategories(*response);
         m_filterWidget->setCategories(categories);
     });
-    m_categoriesTask->start();
 }

@@ -49,6 +49,7 @@
 #include "Json.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
+#include "ui/widgets/SettingsForm.h"
 
 ExternalToolsPage::ExternalToolsPage(QWidget* parent) : QWidget(parent), m_ui(new Ui::ExternalToolsPage)
 {
@@ -65,6 +66,23 @@ ExternalToolsPage::ExternalToolsPage(QWidget* parent) : QWidget(parent), m_ui(ne
     m_ui->worldToolTree->header()->setSectionResizeMode(2, QHeaderView::Interactive);
     m_ui->worldToolTree->header()->resizeSection(0, 150);
     m_ui->worldToolTree->header()->resizeSection(2, 36);
+
+    auto* form = new SettingsForm(this);
+    auto* section = form->addSection(m_ui->editorsBox);
+    m_ui->label_3->setToolTip(m_ui->label_4->text());
+    section->addRow(m_ui->label_3, { m_ui->jsonEditorTextBox, m_ui->jsonEditorBrowseBtn });
+    section = form->addSection(m_ui->profilersBox);
+    section->addRow(m_ui->label, { m_ui->jprofilerPathEdit, m_ui->jprofilerPathBtn, m_ui->jprofilerCheckBtn });
+    section->addRow(m_ui->label_2, { m_ui->jvisualvmPathEdit, m_ui->jvisualvmPathBtn, m_ui->jvisualvmCheckBtn });
+    section->addNote(m_ui->labelJsonEditor);
+    section->addNote(m_ui->jprofilerLink);
+    section->addNote(m_ui->jvisualvmLink);
+    section = form->addSection(m_ui->worldToolsBox);
+    m_ui->worldToolTree->setMinimumHeight(140);
+    section->addWide(nullptr, m_ui->worldToolTree);
+    section->addRow(nullptr, { m_ui->worldToolAddBtn, m_ui->worldToolRemoveBtn });
+    section->addNote(m_ui->worldToolsHint);
+
     loadSettings();
 }
 

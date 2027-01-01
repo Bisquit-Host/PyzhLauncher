@@ -55,6 +55,7 @@
 #include "launch/steps/QuitAfterGameStop.h"
 #include "launch/steps/TextPrint.h"
 
+#include "minecraft/ModLoaderType.h"
 #include "minecraft/auth/AccountList.h"
 #include "minecraft/launch/AutoInstallJava.h"
 #include "minecraft/launch/ClaimAccount.h"
@@ -94,6 +95,11 @@
 #include "tools/BaseProfiler.h"
 
 #include <QActionGroup>
+#include <QFile>
+#include <QHash>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QMainWindow>
 #include <QScreen>
 #include <QStandardPaths>
@@ -174,6 +180,11 @@ MinecraftInstance::MinecraftInstance(SettingsObject* globalSettings, std::unique
     : BaseInstance(globalSettings, std::move(settings), rootDir)
 {
     m_components = std::make_unique<PackProfile>(this);
+
+    connect(m_components.get(), &QAbstractItemModel::modelReset, this, &MinecraftInstance::refreshComponentSummary);
+    connect(m_components.get(), &QAbstractItemModel::dataChanged, this, &MinecraftInstance::refreshComponentSummary);
+    connect(m_components.get(), &QAbstractItemModel::rowsInserted, this, &MinecraftInstance::refreshComponentSummary);
+    connect(m_components.get(), &QAbstractItemModel::rowsRemoved, this, &MinecraftInstance::refreshComponentSummary);
 }
 
 MinecraftInstance::~MinecraftInstance() {}
@@ -294,6 +305,84 @@ void MinecraftInstance::updateRuntimeContext()
 PackProfile* MinecraftInstance::getPackProfile() const
 {
     return m_components.get();
+}
+
+QString ComponentSummary::toString() const
+{
+    if (minecraftVersion.isEmpty() || loaderName.isEmpty()) {
+        return minecraftVersion + loaderName;
+    }
+    return minecraftVersion + QStringLiteral(" · ") + loaderName;
+}
+
+const ComponentSummary& MinecraftInstance::componentSummary() const
+{
+    if (!m_componentSummary) {
+        m_componentSummary = readComponentSummary();
+    }
+    return *m_componentSummary;
+}
+
+void MinecraftInstance::refreshComponentSummary()
+{
+    if (!m_componentSummary) {
+        return;  // nobody asked for it yet
+    }
+    if (m_components->rowCount() == 0) {
+        const QFileInfo file(FS::PathCombine(instanceRoot(), "mmc-pack.json"));
+        if (file.lastModified() == m_componentSummaryTime) {
+            return;
+        }
+    }
+    auto summary = readComponentSummary();
+    if (summary != *m_componentSummary) {
+        m_componentSummary = std::move(summary);
+        emit componentSummaryChanged();
+    }
+}
+
+ComponentSummary MinecraftInstance::readComponentSummary() const
+{
+    // uid -> version of all enabled components
+    QHash<QString, QString> versions;
+    if (m_components->rowCount() > 0) {
+        for (int i = 0; i < m_components->rowCount(); i++) {
+            auto component = m_components->getComponent(static_cast<size_t>(i));
+            if (component->isEnabled()) {
+                // the version isn't known to the component itself until its metadata has been loaded
+                const auto version = component->getVersion();
+                versions.insert(component->getID(), version.isEmpty() ? component->m_version : version);
+            }
+        }
+    } else {
+        // The component list is only loaded on demand. Peek at the file instead of forcing a load, which would also resolve metadata.
+        QFile file(FS::PathCombine(instanceRoot(), "mmc-pack.json"));
+        if (file.open(QIODevice::ReadOnly)) {
+            m_componentSummaryTime = QFileInfo(file).lastModified();
+            const auto components = QJsonDocument::fromJson(file.readAll()).object().value("components").toArray();
+            for (const auto& value : components) {
+                const auto component = value.toObject();
+                if (component.value("disabled").toBool()) {
+                    continue;
+                }
+                const auto version = component.value("version").toString();
+                versions.insert(component.value("uid").toString(),
+                                version.isEmpty() ? component.value("cachedVersion").toString() : version);
+            }
+        }
+    }
+
+    ComponentSummary summary;
+    summary.minecraftVersion = versions.value("net.minecraft");
+    for (const auto loader : ModLoaderType::all()) {
+        const auto uid = loader.componentId();
+        if (uid.has_value() && versions.contains(*uid)) {
+            summary.loaderName = loader.displayName();
+            summary.loaderVersion = versions.value(*uid);
+            break;
+        }
+    }
+    return summary;
 }
 
 QSet<QString> MinecraftInstance::traits() const
@@ -1194,7 +1283,8 @@ LaunchTask* MinecraftInstance::createLaunchTask(AuthSessionPtr session, Minecraf
 
     // check java
     {
-        process->appendStep(makeShared<AutoInstallJava>(pptr));
+        const auto mode = session->launchMode != LaunchMode::Offline ? Net::Mode::Online : Net::Mode::Offline;
+        process->appendStep(makeShared<AutoInstallJava>(pptr, mode));
         process->appendStep(makeShared<CheckJava>(pptr));
         // verify that minimum Java requirements are met
         process->appendStep(makeShared<VerifyJavaInstall>(pptr));

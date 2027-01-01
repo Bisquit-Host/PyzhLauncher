@@ -163,17 +163,17 @@
            </spacer>
           </item>
           <item>
-           <widget class="QCheckBox" name="preferMenuBarCheckBox">
+           <widget class="Switch" name="preferMenuBarCheckBox">
             <property name="toolTip">
-             <string>The menubar is more friendly for keyboard-driven interaction.</string>
+             <string>The menu bar is more friendly for keyboard-driven interaction. It can also be shown by pressing Alt.</string>
             </property>
             <property name="text">
-             <string>&amp;Replace toolbar with menubar</string>
+             <string>Always show the &amp;menu bar</string>
             </property>
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="editInstanceOnDoubleClick">
+           <widget class="Switch" name="editInstanceOnDoubleClick">
             <property name="toolTip">
              <string>Opens the edit instance window on double-clicking an instance instead of running the instance.</string>
             </property>
@@ -244,7 +244,7 @@
            </layout>
           </item>
           <item row="0" column="0" colspan="2">
-           <widget class="QCheckBox" name="autoUpdateCheckBox">
+           <widget class="Switch" name="autoUpdateCheckBox">
             <property name="text">
              <string>Check for updates automatically</string>
             </property>
@@ -359,7 +359,7 @@
           <item row="4" column="0">
            <widget class="QLabel" name="labelJavaDir">
             <property name="toolTip">
-             <string>Folder where Prism Launcher stores automatically downloaded Java versions. Do NOT set this to your system Java installation.</string>
+             <string>Folder where Pyzh Launcher stores automatically downloaded Java versions. Do NOT set this to your system Java installation.</string>
             </property>
             <property name="text">
              <string>&amp;Auto Downloaded Java:</string>
@@ -458,7 +458,7 @@
          </property>
          <layout class="QVBoxLayout" name="verticalLayout_4">
           <item>
-           <widget class="QCheckBox" name="downloadsDirWatchRecursiveCheckBox">
+           <widget class="Switch" name="downloadsDirWatchRecursiveCheckBox">
             <property name="toolTip">
              <string>When enabled, in addition to the downloads folder, its sub folders will also be searched when looking for resources (e.g. when looking for blocked mods on CurseForge).</string>
             </property>
@@ -468,7 +468,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="downloadsDirMoveCheckBox">
+           <widget class="Switch" name="downloadsDirMoveCheckBox">
             <property name="toolTip">
              <string>When enabled, it will move blocked resources instead of copying them.</string>
             </property>
@@ -478,7 +478,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="metadataEnableBtn">
+           <widget class="Switch" name="metadataEnableBtn">
             <property name="toolTip">
              <string>Store version information provided by mod providers (like Modrinth or CurseForge) for mods.</string>
             </property>
@@ -498,7 +498,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="dependenciesEnableBtn">
+           <widget class="Switch" name="dependenciesEnableBtn">
             <property name="toolTip">
              <string>Automatically detect, install, and update mod dependencies.</string>
             </property>
@@ -508,7 +508,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="showModIncompatCheckBox">
+           <widget class="Switch" name="showModIncompatCheckBox">
             <property name="toolTip">
              <string>Currently this just shows mods which are not marked as compatible with the current Minecraft version.</string>
             </property>
@@ -518,7 +518,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="modpackUpdatePromptBtn">
+           <widget class="Switch" name="modpackUpdatePromptBtn">
             <property name="toolTip">
              <string>When creating a new modpack instance, suggest updating an existing instance instead.</string>
             </property>
@@ -586,7 +586,7 @@
          </property>
          <layout class="QVBoxLayout" name="verticalLayout_3">
           <item>
-           <widget class="QCheckBox" name="downloadGameFilesBtn">
+           <widget class="Switch" name="downloadGameFilesBtn">
             <property name="toolTip">
              <string>Downloads required game files while creating the instance. Disable this to skip the initial download and fetch files when the instance is launched instead.</string>
             </property>
@@ -649,7 +649,7 @@
            </widget>
           </item>
           <item row="1" column="0" colspan="2">
-           <widget class="QCheckBox" name="checkStopLogging">
+           <widget class="Switch" name="checkStopLogging">
             <property name="text">
              <string>&amp;Stop logging when log overflows</string>
             </property>
@@ -806,6 +806,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>Switch</class>
+   <extends>QCheckBox</extends>
+   <header>ui/widgets/SettingsForm.h</header>
+  </customwidget>
+ </customwidgets>
  <tabstops>
   <tabstop>scrollArea</tabstop>
   <tabstop>sortByNameBtn</tabstop>

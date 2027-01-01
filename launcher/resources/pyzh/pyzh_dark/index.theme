@@ -1,0 +1,11 @@
+[Icon Theme]
+Name=Pyzh (Dark)
+Comment=Line icons, based on Lucide (https://lucide.dev)
+Inherits=multimc
+Directories=scalable
+
+[scalable]
+Size=48
+Type=Scalable
+MinSize=16
+MaxSize=256

@@ -43,6 +43,7 @@
 #include "tasks/ConcurrentTask.h"
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/ProgressDialog.h"
+#include "ui/widgets/EmptyHint.h"
 #include "ui_WorldListPage.h"
 
 #include <ui/widgets/PageContainer.h>
@@ -90,7 +91,7 @@ class WorldListProxyModel : public QSortFilterProxyModel {
             auto* worlds = qobject_cast<WorldList*>(sourceModel());
             auto iconFile = worlds->data(sourceIndex, WorldList::IconFileRole).toString();
             // NOTE: Minecraft uses the same placeholder for servers AND worlds
-            const auto icon = !iconFile.isNull() ? QIcon(iconFile) : QIcon::fromTheme("unknown_server");
+            const auto icon = !iconFile.isNull() ? QIcon(iconFile) : QIcon::fromTheme("worlds");
             icons.append({
                 .icon = icon,
                 .size = { 64, 64 },
@@ -119,6 +120,7 @@ WorldListPage::WorldListPage(MinecraftInstance* inst, WorldList* worlds, QWidget
     m_ui->setupUi(this);
 
     m_ui->toolBar->insertSpacer(m_ui->actionRefresh);
+    m_ui->toolBar->setPrimaryActions({ m_ui->actionAdd, m_ui->actionJoin, m_ui->actionData_Packs });
 
     auto* proxy = new WorldListProxyModel(this);
     proxy->setSortCaseSensitivity(Qt::CaseInsensitive);
@@ -126,6 +128,7 @@ WorldListPage::WorldListPage(MinecraftInstance* inst, WorldList* worlds, QWidget
     proxy->setSortRole(Qt::UserRole);
     m_ui->worldTreeView->setSortingEnabled(true);
     m_ui->worldTreeView->setModel(proxy);
+    new EmptyHint(m_ui->worldTreeView, tr("No worlds yet"), tr("Worlds show up here once they've been created in the game."));
     m_ui->worldTreeView->installEventFilter(this);
     m_ui->worldTreeView->setContextMenuPolicy(Qt::CustomContextMenu);
     m_ui->worldTreeView->setIconSize(QSize(64, 64));

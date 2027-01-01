@@ -41,13 +41,13 @@
 #include "TechnicData.h"
 #include "net/NetJob.h"
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
-#include "ui/widgets/ProgressWidget.h"
 
 namespace Ui {
 class TechnicPage;
 }
 
 class NewInstanceDialog;
+class PackBrowser;
 
 namespace Technic {
 class ListModel;
@@ -60,7 +60,7 @@ class TechnicPage : public QWidget, public ModpackProviderBasePage {
     explicit TechnicPage(NewInstanceDialog* dialog, QWidget* parent = nullptr);
     ~TechnicPage() override;
     QString displayName() const override { return "Technic"; }
-    QIcon icon() const override { return QIcon::fromTheme("technic"); }
+    QIcon icon() const override { return QIcon::fromTheme("brand-technic"); }
     QString id() const override { return "technic"; }
     QString helpPage() const override { return "Technic-platform"; }
     bool shouldDisplay() const override;
@@ -75,6 +75,7 @@ class TechnicPage : public QWidget, public ModpackProviderBasePage {
 
    private:
     void suggestCurrent();
+    void updateDetails();
     void metadataLoaded();
     void selectVersion();
 
@@ -94,7 +95,7 @@ class TechnicPage : public QWidget, public ModpackProviderBasePage {
 
     NetJob::Ptr jobPtr;
 
-    ProgressWidget m_fetch_progress;
+    PackBrowser* m_browser = nullptr;
 
     // Used to do instant searching with a delay to cache quick changes
     QTimer m_search_timer;

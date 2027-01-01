@@ -56,7 +56,7 @@ FilterModel::Sorting FilterModel::getCurrentSorting()
 void FilterModel::setSearchTerm(const QString& term)
 {
     m_searchTerm = term.trimmed();
-    invalidate();
+    invalidateRowsFilter();  // the order stays the same
 }
 
 bool FilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
@@ -80,7 +80,7 @@ bool FilterModel::lessThan(const QModelIndex& left, const QModelIndex& right) co
     } else if (m_currentSorting == ByInstalls) {
         return leftPack.installs < rightPack.installs;
     } else if (m_currentSorting == ByName) {
-        return StringUtils::naturalCompare(leftPack.name, rightPack.name, Qt::CaseSensitive) >= 0;
+        return StringUtils::naturalCompare(leftPack.name, rightPack.name, Qt::CaseSensitive) > 0;
     }
 
     // Invalid sorting set, somehow...

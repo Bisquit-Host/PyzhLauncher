@@ -192,21 +192,7 @@ QString MacOSHardwareInfo::memoryPressureLevelName()
     }
 }
 
-QStringList HardwareInfo::gpuInfo()
-{
-    QStringList out;
-    const bool success = readFromOutput("system_profiler SPDisplaysDataType", [&](const QString& str) {
-        // Chipset Model: Intel HD Graphics 620
-        if (str.contains("Chipset Model")) {
-            out << "GPU: " + afterColon(str);
-        }
-    });
-    if (!success) {
-        return { "GPU discovery failed: could not read from system_profiler" };
-    }
-
-    return out;
-}
+// gpuInfo() is in HardwareInfo_mac.mm
 
 #elif defined(Q_OS_LINUX)
 #include <fstream>

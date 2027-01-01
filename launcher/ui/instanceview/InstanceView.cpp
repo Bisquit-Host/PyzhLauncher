@@ -35,76 +35,84 @@
 
 #include "InstanceView.h"
 
+#include <Application.h>
+#include <InstanceList.h>
+
 #include <QAccessible>
-#include <QApplication>
-#include <QCache>
 #include <QDrag>
-#include <QFont>
-#include <QListView>
+#include <QHash>
 #include <QMimeData>
 #include <QMouseEvent>
 #include <QPainter>
-#include <QPersistentModelIndex>
 #include <QScrollBar>
-#include <QtMath>
+#include <algorithm>
 
-#include "VisualGroup.h"
+#include "InstanceCardDelegate.h"
+#include "icons/IconList.h"
 #include "ui/themes/CatPainter.h"
 #include "ui/themes/ThemeManager.h"
+#include "ui/themes/UiKit.h"
 
-#include <Application.h>
-#include <InstanceList.h>
+namespace {
+constexpr int s_margin = 14;
+constexpr int s_topMargin = 0;
+constexpr int s_spacing = 4;
+constexpr int s_groupSpacing = 10;
+constexpr int s_headerHeight = 32;
+}  // namespace
 
 InstanceView::InstanceView(QWidget* parent) : QAbstractItemView(parent)
 {
     setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
     setVerticalScrollBarPolicy(Qt::ScrollBarAsNeeded);
+    setVerticalScrollMode(ScrollPerPixel);
     setAcceptDrops(true);
     setAutoScroll(true);
+    viewport()->setMouseTracking(true);
     setPaintCat(APPLICATION->settings()->get("TheCat").toBool());
-    connect(verticalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
-    connect(horizontalScrollBar(), &QScrollBar::valueChanged, viewport(), QOverload<>::of(&QWidget::update));
 }
 
-InstanceView::~InstanceView()
+void InstanceView::setModel(QAbstractItemModel* newModel)
 {
-    qDeleteAll(m_groups);
-    m_groups.clear();
-    if (m_cat) {
-        m_cat->deleteLater();
+    if (model()) {
+        disconnect(model(), &QAbstractItemModel::rowsRemoved, this, nullptr);
+    }
+    QAbstractItemView::setModel(newModel);
+    if (newModel) {
+        connect(newModel, &QAbstractItemModel::rowsRemoved, this, [this] { scheduleDelayedItemsLayout(); });
+    }
+    scheduleDelayedItemsLayout();
+}
+
+void InstanceView::setForceExpanded(bool force)
+{
+    if (m_forceExpanded != force) {
+        m_forceExpanded = force;
+        scheduleDelayedItemsLayout();
     }
 }
 
-void InstanceView::setModel(QAbstractItemModel* model)
+void InstanceView::dataChanged(const QModelIndex& topLeft, const QModelIndex& bottomRight, const QList<int>& roles)
 {
-    QAbstractItemView::setModel(model);
-    connect(model, &QAbstractItemModel::modelReset, this, &InstanceView::modelReset);
-    connect(model, &QAbstractItemModel::rowsRemoved, this, &InstanceView::rowsRemoved);
-}
-
-void InstanceView::dataChanged([[maybe_unused]] const QModelIndex& topLeft,
-                               [[maybe_unused]] const QModelIndex& bottomRight,
-                               [[maybe_unused]] const QList<int>& roles)
-{
+    // All cards have the same size, so only a different group affects the layout. Position changes are announced by layoutChanged.
+    if (!roles.isEmpty() && !roles.contains(InstanceViewRoles::GroupRole)) {
+        for (int row = topLeft.row(); row <= bottomRight.row(); row++) {
+            viewport()->update(visualRect(model()->index(row, 0)));
+        }
+        return;
+    }
     scheduleDelayedItemsLayout();
 }
+
 void InstanceView::rowsInserted([[maybe_unused]] const QModelIndex& parent, [[maybe_unused]] int start, [[maybe_unused]] int end)
 {
     scheduleDelayedItemsLayout();
 }
 
-void InstanceView::rowsAboutToBeRemoved([[maybe_unused]] const QModelIndex& parent, [[maybe_unused]] int start, [[maybe_unused]] int end)
+void InstanceView::rowsAboutToBeRemoved(const QModelIndex& parent, int start, int end)
 {
-    scheduleDelayedItemsLayout();
-}
-
-void InstanceView::modelReset()
-{
-    scheduleDelayedItemsLayout();
-}
-
-void InstanceView::rowsRemoved()
-{
+    // picks a new current item if the old one is among the removed ones
+    QAbstractItemView::rowsAboutToBeRemoved(parent, start, end);
     scheduleDelayedItemsLayout();
 }
 
@@ -122,838 +130,217 @@ void InstanceView::currentChanged(const QModelIndex& current, const QModelIndex&
 #endif /* !QT_NO_ACCESSIBILITY */
 }
 
-class LocaleString : public QString {
-   public:
-    LocaleString(const char* s) : QString(s) {}
-    LocaleString(const QString& s) : QString(s) {}
-};
+/* ---- layout ---- */
 
-inline bool operator<(const LocaleString& lhs, const LocaleString& rhs)
+void InstanceView::ensureLayout() const
 {
-    return (QString::localeAwareCompare(lhs, rhs) < 0);
-}
-
-void InstanceView::updateScrollbar()
-{
-    int previousScroll = verticalScrollBar()->value();
-    if (m_groups.isEmpty()) {
-        verticalScrollBar()->setRange(0, 0);
-    } else {
-        int totalHeight = 0;
-        // top margin
-        totalHeight += m_categoryMargin;
-        int itemScroll = 0;
-        for (auto category : m_groups) {
-            category->m_verticalPosition = totalHeight;
-            totalHeight += category->totalHeight() + m_categoryMargin;
-            if (!itemScroll && category->totalHeight() != 0) {
-                itemScroll = category->contentHeight() / category->numRows();
-            }
-        }
-        // do not divide by zero
-        if (itemScroll == 0)
-            itemScroll = 64;
-
-        totalHeight += m_bottomMargin;
-        verticalScrollBar()->setSingleStep(itemScroll);
-        const int rowsPerPage = qMax(viewport()->height() / itemScroll, 1);
-        verticalScrollBar()->setPageStep(rowsPerPage * itemScroll);
-
-        verticalScrollBar()->setRange(0, totalHeight - height());
-    }
-
-    verticalScrollBar()->setValue(qMin(previousScroll, verticalScrollBar()->maximum()));
+    const_cast<InstanceView*>(this)->executeDelayedItemsLayout();
 }
 
 void InstanceView::updateGeometries()
 {
-    m_geometryCache.clear();
+    QHash<QString, bool> collapsed;
+    for (const auto& group : std::as_const(m_groups)) {
+        collapsed.insert(group.text, group.collapsed);
+    }
 
-    QMap<LocaleString, VisualGroup*> cats;
+    m_groups.clear();
+    const int count = model() ? model()->rowCount() : 0;
+    QHash<QString, int> groupIndices;
+    for (int row = 0; row < count; row++) {
+        const auto name = model()->index(row, 0).data(InstanceViewRoles::GroupRole).toString();
+        auto it = groupIndices.constFind(name);
+        if (it == groupIndices.constEnd()) {
+            it = groupIndices.insert(name, static_cast<int>(m_groups.size()));
+            VisualGroup group;
+            group.text = name;
+            group.iconKey = APPLICATION->instances()->getGroupIconKey(name);
+            const auto known = collapsed.constFind(name);
+            group.collapsed = known != collapsed.constEnd() ? *known : (m_fVisibility && m_fVisibility(name));
+            m_groups.append(group);
+        }
+        m_groups[*it].items.append(row);
+    }
+    std::ranges::sort(m_groups, [](const VisualGroup& a, const VisualGroup& b) {
+        if (a.text.isEmpty() != b.text.isEmpty()) {
+            return b.text.isEmpty();  // ungrouped goes last, like in the sidebar
+        }
+        return a.text.localeAwareCompare(b.text) < 0;
+    });
 
-    for (int i = 0; i < model()->rowCount(); ++i) {
-        const QString groupName = model()->index(i, 0).data(InstanceViewRoles::GroupRole).toString();
-        if (!cats.contains(groupName)) {
-            VisualGroup* old = this->category(groupName);
-            if (old) {
-                auto cat = new VisualGroup(old);
-                cats.insert(groupName, cat);
-                cat->update();
-            } else {
-                auto cat = new VisualGroup(groupName, this);
-                if (m_fVisibility) {
-                    cat->collapsed = m_fVisibility(groupName);
-                }
-                cats.insert(groupName, cat);
-                cat->update();
+    m_positions.resize(count);
+    for (int g = 0; g < m_groups.size(); g++) {
+        const auto& items = m_groups.at(g).items;
+        for (int i = 0; i < items.size(); i++) {
+            m_positions[items.at(i)] = { .group = g, .index = i };
+        }
+    }
+    m_hoveredHeader = -1;
+    m_dropTarget = -1;
+
+    layoutGroups();
+}
+
+void InstanceView::layoutGroups()
+{
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    const QSize minimum = itemDelegate() ? itemDelegate()->sizeHint(option, {}) : QSize(100, 100);
+
+    // Fill the available width by stretching the cards a bit
+    const int width = qMax(viewport()->width() - 2 * s_margin, minimum.width());
+    m_columns = qMax(1, (width + s_spacing) / (minimum.width() + s_spacing));
+    m_itemSize = QSize((width - s_spacing * (m_columns - 1)) / m_columns, minimum.height());
+
+    // There's no point in a header if nothing is grouped
+    const bool showHeaders = m_groups.size() > 1 || (m_groups.size() == 1 && !m_groups.first().text.isEmpty());
+    int y = s_topMargin;
+    for (auto& group : m_groups) {
+        group.top = y;
+        group.headerHeight = showHeaders ? s_headerHeight : 0;
+        group.bodyHeight = 0;
+        if (!isCollapsed(group) || !showHeaders) {
+            const int rows = group.rowCount(m_columns);
+            group.bodyHeight = rows * (m_itemSize.height() + s_spacing) - s_spacing;
+        }
+        y = group.bottom() + (group.bodyHeight > 0 ? s_groupSpacing : 0);
+    }
+    const int totalHeight = m_groups.isEmpty() ? 0 : m_groups.last().bottom() + s_margin;
+
+    auto* bar = verticalScrollBar();
+    bar->setSingleStep(24);
+    bar->setPageStep(viewport()->height());
+    bar->setRange(0, qMax(0, totalHeight - viewport()->height()));
+
+    QAbstractItemView::updateGeometries();  // moves open editors
+
+    viewport()->update();
+}
+
+InstanceView::ItemPosition InstanceView::positionOf(const QModelIndex& index) const
+{
+    ensureLayout();
+    if (!index.isValid() || index.row() >= m_positions.size()) {
+        return {};
+    }
+    return m_positions.at(index.row());
+}
+
+QRect InstanceView::itemRect(const VisualGroup& group, int index) const
+{
+    const int column = index % m_columns;
+    const int row = index / m_columns;
+    QRect rect(QPoint(s_margin + column * (m_itemSize.width() + s_spacing), group.bodyTop() + row * (m_itemSize.height() + s_spacing)),
+               m_itemSize);
+    if (isRightToLeft()) {
+        rect.moveRight(viewport()->width() - 1 - rect.left());
+    }
+    return rect;
+}
+
+QRect InstanceView::headerRect(const VisualGroup& group) const
+{
+    return { s_margin, group.top, viewport()->width() - 2 * s_margin, group.headerHeight };
+}
+
+int InstanceView::groupAt(const QPoint& pos) const
+{
+    for (int i = 0; i < m_groups.size(); i++) {
+        const auto& group = m_groups.at(i);
+        if (pos.y() >= group.top && pos.y() < group.bottom()) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+void InstanceView::forEachItemIn(const QRect& rect, const std::function<void(int, const QRect&)>& f) const
+{
+    const int rowHeight = m_itemSize.height() + s_spacing;
+    for (const auto& group : m_groups) {
+        if (group.bodyHeight == 0 || group.bottom() < rect.top()) {
+            continue;
+        }
+        if (group.bodyTop() > rect.bottom()) {
+            break;
+        }
+        const int firstRow = qMax(0, (rect.top() - group.bodyTop()) / rowHeight);
+        const int lastRow = (rect.bottom() - group.bodyTop()) / rowHeight;
+        const int last = static_cast<int>(qMin<qsizetype>(group.items.size(), static_cast<qsizetype>(lastRow + 1) * m_columns));
+        for (int i = firstRow * m_columns; i < last; i++) {
+            const QRect item = itemRect(group, i);
+            if (item.intersects(rect)) {
+                f(group.items.at(i), item);
             }
         }
     }
-
-    qDeleteAll(m_groups);
-    m_groups = cats.values();
-    updateScrollbar();
-    viewport()->update();
 }
 
 bool InstanceView::isIndexHidden(const QModelIndex& index) const
 {
-    VisualGroup* cat = category(index);
-    if (cat) {
-        return cat->collapsed;
-    } else {
-        return false;
-    }
-}
-
-VisualGroup* InstanceView::category(const QModelIndex& index) const
-{
-    return category(index.data(InstanceViewRoles::GroupRole).toString());
-}
-
-VisualGroup* InstanceView::category(const QString& cat) const
-{
-    for (auto group : m_groups) {
-        if (group->text == cat) {
-            return group;
-        }
-    }
-    return nullptr;
-}
-
-VisualGroup* InstanceView::categoryAt(const QPoint& pos, VisualGroup::HitResults& result) const
-{
-    for (auto group : m_groups) {
-        result = group->hitScan(pos);
-        if (result != VisualGroup::NoHit) {
-            return group;
-        }
-    }
-    result = VisualGroup::NoHit;
-    return nullptr;
-}
-
-QString InstanceView::groupNameAt(const QPoint& point)
-{
-    executeDelayedItemsLayout();
-
-    VisualGroup::HitResults hitResult;
-    auto group = categoryAt(point + offset(), hitResult);
-    if (group && (hitResult & (VisualGroup::HeaderHit | VisualGroup::BodyHit))) {
-        return group->text;
-    }
-    return QString();
-}
-
-int InstanceView::calculateItemsPerRow() const
-{
-    return qFloor((qreal)(contentWidth()) / (qreal)(itemWidth() + m_spacing));
-}
-
-int InstanceView::contentWidth() const
-{
-    return width() - m_leftMargin - m_rightMargin;
-}
-
-int InstanceView::itemWidth() const
-{
-    return m_itemWidth;
-}
-
-void InstanceView::mousePressEvent(QMouseEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    QPoint visualPos = event->pos();
-    QPoint geometryPos = event->pos() + offset();
-
-    QPersistentModelIndex index = indexAt(visualPos);
-
-    m_pressedIndex = index;
-    m_pressedAlreadySelected = selectionModel()->isSelected(m_pressedIndex);
-    m_pressedPosition = geometryPos;
-
-    if (event->button() == Qt::LeftButton) {
-        VisualGroup::HitResults hitResult;
-        m_pressedCategory = categoryAt(geometryPos, hitResult);
-        if (m_pressedCategory && hitResult & VisualGroup::CheckboxHit) {
-            setState(m_pressedCategory->collapsed ? ExpandingState : CollapsingState);
-            event->accept();
-            return;
-        }
-    }
-
-    if (index.isValid() && (index.flags() & Qt::ItemIsEnabled)) {
-        if (index != currentIndex()) {
-            // FIXME: better!
-            m_currentCursorColumn = -1;
-        }
-        // we disable scrollTo for mouse press so the item doesn't change position
-        // when the user is interacting with it (ie. clicking on it)
-        bool autoScroll = hasAutoScroll();
-        setAutoScroll(false);
-        selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
-
-        setAutoScroll(autoScroll);
-        QRect rect(visualPos, visualPos);
-        setSelection(rect, QItemSelectionModel::ClearAndSelect);
-
-        // signal handlers may change the model
-        emit pressed(index);
-    } else {
-        // Forces a finalize() even if mouse is pressed, but not on a item
-        selectionModel()->select(QModelIndex(), QItemSelectionModel::Select);
-    }
-}
-
-void InstanceView::mouseMoveEvent(QMouseEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    QPoint topLeft;
-    QPoint visualPos = event->pos();
-    QPoint geometryPos = event->pos() + offset();
-
-    if (state() == ExpandingState || state() == CollapsingState) {
-        return;
-    }
-
-    if (state() == DraggingState) {
-        topLeft = m_pressedPosition - offset();
-        if ((topLeft - event->pos()).manhattanLength() > QApplication::startDragDistance()) {
-            m_pressedIndex = QModelIndex();
-            startDrag(model()->supportedDragActions());
-            setState(NoState);
-            stopAutoScroll();
-        }
-        return;
-    }
-
-    if (selectionMode() != SingleSelection) {
-        topLeft = m_pressedPosition - offset();
-    } else {
-        topLeft = geometryPos;
-    }
-
-    if (m_pressedIndex.isValid() && (state() != DragSelectingState) && (event->buttons() != Qt::NoButton) && !selectedIndexes().isEmpty()) {
-        setState(DraggingState);
-        return;
-    }
-
-    if ((event->buttons() & Qt::LeftButton) && selectionModel()) {
-        setState(DragSelectingState);
-
-        setSelection(QRect(visualPos, visualPos), QItemSelectionModel::ClearAndSelect);
-        QModelIndex index = indexAt(visualPos);
-
-        // set at the end because it might scroll the view
-        if (index.isValid() && (index != selectionModel()->currentIndex()) && (index.flags() & Qt::ItemIsEnabled)) {
-            selectionModel()->setCurrentIndex(index, QItemSelectionModel::NoUpdate);
-        }
-    }
-}
-
-void InstanceView::mouseReleaseEvent(QMouseEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    QPoint visualPos = event->pos();
-    QPoint geometryPos = event->pos() + offset();
-    QPersistentModelIndex index = indexAt(visualPos);
-
-    VisualGroup::HitResults hitResult;
-
-    if (event->button() == Qt::LeftButton && m_pressedCategory != nullptr && m_pressedCategory == categoryAt(geometryPos, hitResult)) {
-        if (state() == ExpandingState) {
-            m_pressedCategory->collapsed = false;
-            emit groupStateChanged(m_pressedCategory->text, false);
-
-            updateGeometries();
-            viewport()->update();
-            event->accept();
-            m_pressedCategory = nullptr;
-            setState(NoState);
-            return;
-        } else if (state() == CollapsingState) {
-            m_pressedCategory->collapsed = true;
-            emit groupStateChanged(m_pressedCategory->text, true);
-
-            updateGeometries();
-            viewport()->update();
-            event->accept();
-            m_pressedCategory = nullptr;
-            setState(NoState);
-            return;
-        }
-    }
-
-    m_ctrlDragSelectionFlag = QItemSelectionModel::NoUpdate;
-
-    setState(NoState);
-
-    if (index == m_pressedIndex && index.isValid()) {
-        if (event->button() == Qt::LeftButton) {
-            emit clicked(index);
-        }
-        QStyleOptionViewItem option;
-        initViewItemOption(&option);
-        if (m_pressedAlreadySelected) {
-            option.state |= QStyle::State_Selected;
-        }
-        if ((model()->flags(index) & Qt::ItemIsEnabled) &&
-            style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, &option, this)) {
-            emit activated(index);
-        }
-    }
-}
-
-void InstanceView::mouseDoubleClickEvent(QMouseEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    QModelIndex index = indexAt(event->pos());
-    if (!index.isValid() || !(index.flags() & Qt::ItemIsEnabled) || (m_pressedIndex != index)) {
-        QMouseEvent me(QEvent::MouseButtonPress, event->position(), event->scenePosition(), event->globalPosition(), event->button(),
-                       event->buttons(), event->modifiers());
-        mousePressEvent(&me);
-        return;
-    }
-    // signal handlers may change the model
-    QPersistentModelIndex persistent = index;
-    emit doubleClicked(persistent);
-
-    QStyleOptionViewItem option;
-    initViewItemOption(&option);
-    if ((model()->flags(index) & Qt::ItemIsEnabled) && !style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, &option, this)) {
-        emit activated(index);
-    }
-}
-
-void InstanceView::setPaintCat(bool visible)
-{
-    if (m_cat) {
-        disconnect(m_cat, &CatPainter::updateFrame, this, nullptr);
-        delete m_cat;
-        m_cat = nullptr;
-    }
-    if (visible) {
-        m_cat = new CatPainter(APPLICATION->themeManager()->getCatPack(), this);
-        connect(m_cat, &CatPainter::updateFrame, this, [this] { viewport()->update(); });
-    }
-}
-
-void InstanceView::paintEvent([[maybe_unused]] QPaintEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    QPainter painter(this->viewport());
-
-    if (m_cat) {
-        m_cat->paint(&painter, this->viewport()->rect());
-    }
-
-    QStyleOptionViewItem option;
-    initViewItemOption(&option);
-    option.widget = this;
-
-    if (model()->rowCount() == 0) {
-        painter.save();
-        QString emptyString = tr("Welcome!") + "\n" + tr("Click \"Add Instance\" to get started.");
-
-        // calculate the rect for the overlay
-        painter.setRenderHint(QPainter::Antialiasing, true);
-        QFont font("sans", 20);
-        font.setBold(true);
-
-        QRect bounds = viewport()->geometry();
-        bounds.moveTop(0);
-        auto innerBounds = bounds;
-        innerBounds.adjust(10, 10, -10, -10);
-
-        QColor background = QApplication::palette().color(QPalette::WindowText);
-        QColor foreground = QApplication::palette().color(QPalette::Base);
-        foreground.setAlpha(190);
-        painter.setFont(font);
-        auto fontMetrics = painter.fontMetrics();
-        auto textRect = fontMetrics.boundingRect(innerBounds, Qt::AlignHCenter | Qt::TextWordWrap, emptyString);
-        textRect.moveCenter(bounds.center());
-
-        auto wrapRect = textRect;
-        wrapRect.adjust(-10, -10, 10, 10);
-
-        // check if we are allowed to draw in our area
-        if (!event->rect().intersects(wrapRect)) {
-            return;
-        }
-
-        painter.setBrush(QBrush(background));
-        painter.setPen(foreground);
-        painter.drawRoundedRect(wrapRect, 5.0, 5.0);
-
-        painter.setPen(foreground);
-        painter.setFont(font);
-        painter.drawText(textRect, Qt::AlignHCenter | Qt::TextWordWrap, emptyString);
-
-        painter.restore();
-        return;
-    }
-
-    int wpWidth = viewport()->width();
-    option.rect.setWidth(wpWidth);
-    for (auto* category : m_groups) {
-        int y = category->verticalPosition();
-        y -= verticalOffset();
-        QRect backup = option.rect;
-        int height = category->totalHeight();
-        option.rect.setTop(y);
-        option.rect.setHeight(height);
-        option.rect.setLeft(m_leftMargin);
-        option.rect.setRight(wpWidth - m_rightMargin);
-        category->drawHeader(&painter, option);
-        option.rect = backup;
-    }
-
-    for (int i = 0; i < model()->rowCount(); ++i) {
-        const QModelIndex index = model()->index(i, 0);
-        if (isIndexHidden(index)) {
-            continue;
-        }
-        Qt::ItemFlags flags = index.flags();
-        option.rect = visualRect(index);
-        option.features |= QStyleOptionViewItem::WrapText;
-        if (flags & Qt::ItemIsSelectable && selectionModel()->isSelected(index)) {
-            option.state |= selectionModel()->isSelected(index) ? QStyle::State_Selected : QStyle::State_None;
-        } else {
-            option.state &= ~QStyle::State_Selected;
-        }
-        option.state |= (index == currentIndex()) ? QStyle::State_HasFocus : QStyle::State_None;
-        if (!(flags & Qt::ItemIsEnabled)) {
-            option.state &= ~QStyle::State_Enabled;
-        }
-        itemDelegate()->paint(&painter, option, index);
-    }
-
-    /*
-     * Drop indicators for manual reordering...
-     */
-#if 0
-    if (!m_lastDragPosition.isNull())
-    {
-        std::pair<VisualGroup *, VisualGroup::HitResults> pair = rowDropPos(m_lastDragPosition);
-        VisualGroup *category = pair.first;
-        VisualGroup::HitResults row = pair.second;
-        if (category)
-        {
-            int internalRow = row - category->firstItemIndex;
-            QLine line;
-            if (internalRow >= category->numItems())
-            {
-                QRect toTheRightOfRect = visualRect(category->lastItem());
-                line = QLine(toTheRightOfRect.topRight(), toTheRightOfRect.bottomRight());
-            }
-            else
-            {
-                QRect toTheLeftOfRect = visualRect(model()->index(row, 0));
-                line = QLine(toTheLeftOfRect.topLeft(), toTheLeftOfRect.bottomLeft());
-            }
-            painter.save();
-            painter.setPen(QPen(Qt::black, 3));
-            painter.drawLine(line);
-            painter.restore();
-        }
-    }
-#endif
-}
-
-void InstanceView::resizeEvent([[maybe_unused]] QResizeEvent* event)
-{
-    int newItemsPerRow = calculateItemsPerRow();
-    if (newItemsPerRow != m_currentItemsPerRow) {
-        m_currentCursorColumn = -1;
-        m_currentItemsPerRow = newItemsPerRow;
-        updateGeometries();
-    } else {
-        updateScrollbar();
-    }
-}
-
-void InstanceView::dragEnterEvent(QDragEnterEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    if (!isDragEventAccepted(event)) {
-        return;
-    }
-    m_lastDragPosition = event->position().toPoint() + offset();
-    viewport()->update();
-    event->accept();
-}
-
-void InstanceView::dragMoveEvent(QDragMoveEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    if (!isDragEventAccepted(event)) {
-        return;
-    }
-    m_lastDragPosition = event->position().toPoint() + offset();
-    viewport()->update();
-    event->accept();
-}
-
-void InstanceView::dragLeaveEvent([[maybe_unused]] QDragLeaveEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    m_lastDragPosition = QPoint();
-    viewport()->update();
-}
-
-void InstanceView::dropEvent(QDropEvent* event)
-{
-    executeDelayedItemsLayout();
-
-    m_lastDragPosition = QPoint();
-
-    stopAutoScroll();
-    setState(NoState);
-
-    auto mimedata = event->mimeData();
-
-    if (event->source() == this) {
-        if (event->possibleActions() & Qt::MoveAction) {
-            std::pair<VisualGroup*, VisualGroup::HitResults> dropPos = rowDropPos(event->position().toPoint());
-            const VisualGroup* group = dropPos.first;
-            auto hitResult = dropPos.second;
-
-            if (hitResult == VisualGroup::HitResult::NoHit) {
-                viewport()->update();
-                return;
-            }
-            auto instanceId = QString::fromUtf8(mimedata->data("application/x-instanceid"));
-            auto instanceList = APPLICATION->instances();
-            instanceList->setInstanceGroup(instanceId, group->text);
-            event->setDropAction(Qt::MoveAction);
-            event->accept();
-
-            updateGeometries();
-            viewport()->update();
-        }
-        return;
-    }
-
-    // check if the action is supported
-    if (!mimedata) {
-        return;
-    }
-
-    // files dropped from outside?
-    if (mimedata->hasUrls()) {
-        auto urls = mimedata->urls();
-        event->accept();
-        emit droppedURLs(urls);
-    }
-}
-
-void InstanceView::startDrag(Qt::DropActions supportedActions)
-{
-    executeDelayedItemsLayout();
-
-    QModelIndexList indexes = selectionModel()->selectedIndexes();
-    if (indexes.count() == 0)
-        return;
-
-    QMimeData* mimeData = model()->mimeData(indexes);
-    if (!mimeData) {
-        return;
-    }
-    QRect rect;
-    QPixmap pixmap = renderToPixmap(indexes, &rect);
-    QDrag* drag = new QDrag(this);
-    drag->setPixmap(pixmap);
-    drag->setMimeData(mimeData);
-    drag->setHotSpot(m_pressedPosition - rect.topLeft());
-    Qt::DropAction defaultDropAction = Qt::IgnoreAction;
-    if (this->defaultDropAction() != Qt::IgnoreAction && (supportedActions & this->defaultDropAction())) {
-        defaultDropAction = this->defaultDropAction();
-    }
-    /*auto action = */
-    drag->exec(supportedActions, defaultDropAction);
-}
-
-QRect InstanceView::visualRect(const QModelIndex& index) const
-{
-    const_cast<InstanceView*>(this)->executeDelayedItemsLayout();
-
-    return geometryRect(index).translated(-offset());
+    const auto position = positionOf(index);
+    return position.group >= 0 && m_groups.at(position.group).bodyHeight == 0;
 }
 
 QRect InstanceView::geometryRect(const QModelIndex& index) const
 {
-    const_cast<InstanceView*>(this)->executeDelayedItemsLayout();
-
-    if (!index.isValid() || isIndexHidden(index) || index.column() > 0) {
-        return QRect();
+    const auto position = positionOf(index);
+    if (position.group < 0 || index.column() > 0 || m_groups.at(position.group).bodyHeight == 0) {
+        return {};
     }
+    return itemRect(m_groups.at(position.group), position.index);
+}
 
-    int row = index.row();
-    if (m_geometryCache.contains(row)) {
-        return *m_geometryCache[row];
-    }
-
-    const VisualGroup* cat = category(index);
-    QPair<int, int> pos = cat->positionOf(index);
-    int x = pos.first;
-    // int y = pos.second;
-
-    QStyleOptionViewItem option;
-    initViewItemOption(&option);
-
-    QRect out;
-    out.setTop(cat->verticalPosition() + cat->headerHeight() + 5 + cat->rowTopOf(index));
-    out.setLeft(m_spacing + x * (itemWidth() + m_spacing));
-    out.setSize(itemDelegate()->sizeHint(option, index));
-    m_geometryCache.insert(row, new QRect(out));
-    return out;
+QRect InstanceView::visualRect(const QModelIndex& index) const
+{
+    const QRect rect = geometryRect(index);
+    return rect.isValid() ? rect.translated(-offset()) : rect;
 }
 
 QModelIndex InstanceView::indexAt(const QPoint& point) const
 {
-    const_cast<InstanceView*>(this)->executeDelayedItemsLayout();
+    ensureLayout();
+    QModelIndex result;
+    forEachItemIn(QRect(point + offset(), QSize(1, 1)), [&](int row, const QRect&) { result = model()->index(row, 0); });
+    return result;
+}
 
-    for (int i = 0; i < model()->rowCount(); ++i) {
-        QModelIndex index = model()->index(i, 0);
-        if (visualRect(index).contains(point)) {
-            return index;
-        }
-    }
-    return QModelIndex();
+QString InstanceView::groupNameAt(const QPoint& point)
+{
+    ensureLayout();
+    const int group = groupAt(point + offset());
+    return group >= 0 ? m_groups.at(group).text : QString();
 }
 
 void InstanceView::setSelection(const QRect& rect, const QItemSelectionModel::SelectionFlags commands)
 {
-    executeDelayedItemsLayout();
-
-    for (int i = 0; i < model()->rowCount(); ++i) {
-        QModelIndex index = model()->index(i, 0);
-        QRect itemRect = visualRect(index);
-        if (itemRect.intersects(rect)) {
-            selectionModel()->select(index, commands);
-            update(itemRect.translated(-offset()));
-        }
+    ensureLayout();
+    QItemSelection selection;
+    forEachItemIn(rect.normalized().translated(offset()), [&](int row, const QRect&) {
+        const auto index = model()->index(row, 0);
+        selection.select(index, index);
+    });
+    if (!selection.isEmpty()) {
+        selectionModel()->select(selection, commands);
     }
-}
-
-QPixmap InstanceView::renderToPixmap(const QModelIndexList& indices, QRect* r) const
-{
-    Q_ASSERT(r);
-    auto paintPairs = draggablePaintPairs(indices, r);
-    if (paintPairs.isEmpty()) {
-        return QPixmap();
-    }
-    QPixmap pixmap(r->size());
-    pixmap.fill(Qt::transparent);
-    QPainter painter(&pixmap);
-    QStyleOptionViewItem option;
-    initViewItemOption(&option);
-    option.state |= QStyle::State_Selected;
-    for (int j = 0; j < paintPairs.count(); ++j) {
-        option.rect = paintPairs.at(j).first.translated(-r->topLeft());
-        const QModelIndex& current = paintPairs.at(j).second;
-        itemDelegate()->paint(&painter, option, current);
-    }
-    return pixmap;
-}
-
-QList<std::pair<QRect, QModelIndex>> InstanceView::draggablePaintPairs(const QModelIndexList& indices, QRect* r) const
-{
-    Q_ASSERT(r);
-    QRect& rect = *r;
-    QList<std::pair<QRect, QModelIndex>> ret;
-    for (int i = 0; i < indices.count(); ++i) {
-        const QModelIndex& index = indices.at(i);
-        const QRect current = geometryRect(index);
-        ret += std::make_pair(current, index);
-        rect |= current;
-    }
-    return ret;
-}
-
-bool InstanceView::isDragEventAccepted([[maybe_unused]] QDropEvent* event)
-{
-    return true;
-}
-
-std::pair<VisualGroup*, VisualGroup::HitResults> InstanceView::rowDropPos(const QPoint& pos)
-{
-    VisualGroup::HitResults hitResult;
-    auto group = categoryAt(pos + offset(), hitResult);
-    return std::make_pair(group, hitResult);
-}
-
-QPoint InstanceView::offset() const
-{
-    return QPoint(horizontalOffset(), verticalOffset());
 }
 
 QRegion InstanceView::visualRegionForSelection(const QItemSelection& selection) const
 {
     QRegion region;
-    for (auto& range : selection) {
-        int start_row = range.top();
-        int end_row = range.bottom();
-        for (int row = start_row; row <= end_row; ++row) {
-            int start_column = range.left();
-            int end_column = range.right();
-            for (int column = start_column; column <= end_column; ++column) {
-                QModelIndex index = model()->index(row, column, rootIndex());
-                region += visualRect(index);  // OK
-            }
+    for (const auto& range : selection) {
+        for (int row = range.top(); row <= range.bottom(); row++) {
+            region += visualRect(model()->index(row, 0, rootIndex()));
         }
     }
     return region;
 }
 
-QModelIndex InstanceView::moveCursor(QAbstractItemView::CursorAction cursorAction, Qt::KeyboardModifiers modifiers)
-{
-    auto current = currentIndex();
-    if (!current.isValid()) {
-        return current;
-    }
-    auto cat = category(current);
-    int group_index = m_groups.indexOf(cat);
-    if (group_index < 0)
-        return current;
-
-    QPair<int, int> pos = cat->positionOf(current);
-    int column = pos.first;
-    int row = pos.second;
-    if (m_currentCursorColumn < 0) {
-        m_currentCursorColumn = column;
-    }
-    // Handle different movement actions.
-    switch (cursorAction) {
-        case MoveUp: {
-            if (row == 0) {
-                int prevGroupIndex = group_index - 1;
-                while (prevGroupIndex >= 0) {
-                    auto prevGroup = m_groups[prevGroupIndex];
-                    if (prevGroup->collapsed) {
-                        prevGroupIndex--;
-                        continue;
-                    }
-                    int newRow = prevGroup->numRows() - 1;
-                    int newRowSize = prevGroup->rows[newRow].size();
-                    int newColumn = m_currentCursorColumn;
-                    if (m_currentCursorColumn >= newRowSize) {
-                        newColumn = newRowSize - 1;
-                    }
-                    return prevGroup->rows[newRow][newColumn];
-                }
-            } else {
-                int newRow = row - 1;
-                int newRowSize = cat->rows[newRow].size();
-                int newColumn = m_currentCursorColumn;
-                if (m_currentCursorColumn >= newRowSize) {
-                    newColumn = newRowSize - 1;
-                }
-                return cat->rows[newRow][newColumn];
-            }
-            return current;
-        }
-        case MoveDown: {
-            if (row == cat->rows.size() - 1) {
-                int nextGroupIndex = group_index + 1;
-                while (nextGroupIndex < m_groups.size()) {
-                    auto nextGroup = m_groups[nextGroupIndex];
-                    if (nextGroup->collapsed) {
-                        nextGroupIndex++;
-                        continue;
-                    }
-                    int newRowSize = nextGroup->rows[0].size();
-                    int newColumn = m_currentCursorColumn;
-                    if (m_currentCursorColumn >= newRowSize) {
-                        newColumn = newRowSize - 1;
-                    }
-                    return nextGroup->rows[0][newColumn];
-                }
-            } else {
-                int newRow = row + 1;
-                int newRowSize = cat->rows[newRow].size();
-                int newColumn = m_currentCursorColumn;
-                if (m_currentCursorColumn >= newRowSize) {
-                    newColumn = newRowSize - 1;
-                }
-                return cat->rows[newRow][newColumn];
-            }
-            return current;
-        }
-        case MoveLeft: {
-            if (column > 0) {
-                m_currentCursorColumn = column - 1;
-                return cat->rows[row][column - 1];
-            } else if (row > 0) {
-                row -= 1;
-                int newRowSize = cat->rows[row].size();
-                m_currentCursorColumn = newRowSize - 1;
-                return cat->rows[row][m_currentCursorColumn];
-            } else {
-                int prevGroupIndex = group_index - 1;
-                while (prevGroupIndex >= 0) {
-                    auto prevGroup = m_groups[prevGroupIndex];
-                    if (prevGroup->collapsed) {
-                        prevGroupIndex--;
-                        continue;
-                    }
-                    int lastRow = prevGroup->numRows() - 1;
-                    int lastCol = prevGroup->rows[lastRow].size() - 1;
-                    m_currentCursorColumn = lastCol;
-                    return prevGroup->rows[lastRow][lastCol];
-                }
-            }
-            return current;
-        }
-        case MoveRight: {
-            if (column < cat->rows[row].size() - 1) {
-                m_currentCursorColumn = column + 1;
-                return cat->rows[row][column + 1];
-            } else if (row < cat->rows.size() - 1) {
-                row += 1;
-                m_currentCursorColumn = 0;
-                return cat->rows[row][m_currentCursorColumn];
-            } else {
-                int nextGroupIndex = group_index + 1;
-                while (nextGroupIndex < m_groups.size()) {
-                    auto nextGroup = m_groups[nextGroupIndex];
-                    if (nextGroup->collapsed) {
-                        nextGroupIndex++;
-                        continue;
-                    }
-                    m_currentCursorColumn = 0;
-                    return nextGroup->rows[0][0];
-                }
-            }
-            return current;
-        }
-        case MoveHome: {
-            m_currentCursorColumn = 0;
-            return cat->rows[row][0];
-        }
-        case MoveEnd: {
-            auto last = cat->rows[row].size() - 1;
-            m_currentCursorColumn = last;
-            return cat->rows[row][last];
-        }
-        default:
-            // For unsupported cursor actions, return the current index.
-            break;
-    }
-    return current;
-}
+/* ---- scrolling ---- */
 
 int InstanceView::horizontalOffset() const
 {
-    return horizontalScrollBar()->value();
+    return 0;
 }
 
 int InstanceView::verticalOffset() const
@@ -964,36 +351,589 @@ int InstanceView::verticalOffset() const
 void InstanceView::scrollContentsBy(int dx, int dy)
 {
     scrollDirtyRegion(dx, dy);
-    viewport()->scroll(dx, dy);
+    if (m_cat) {
+        viewport()->update();  // the cat stays in place, so nothing can be reused
+    } else if (const QRect overlay = overlaidArea(); overlay.isValid() && viewport()->findChildren<QWidget*>().isEmpty()) {
+        // Qt gives up on reusing pixels as soon as something's on top of them, so leave out the part below the scroll bar
+        QRect rest = viewport()->rect();
+        if (overlay.left() > 0) {
+            rest.setRight(overlay.left() - 1);
+        } else {
+            rest.setLeft(overlay.right() + 1);
+        }
+        viewport()->scroll(dx, dy, rest);
+        viewport()->update(overlay);
+    } else {
+        viewport()->scroll(dx, dy);
+    }
+    if (viewport()->underMouse()) {
+        updateHover(viewport()->mapFromGlobal(QCursor::pos()));
+    }
+}
+
+QRect InstanceView::overlaidArea() const
+{
+    const auto* container = verticalScrollBar()->parentWidget();
+    if (!container || container == this || container->isHidden()) {
+        return {};
+    }
+    QRect rect = container->geometry().translated(-viewport()->pos()).intersected(viewport()->rect());
+    if (rect.isValid()) {
+        rect.setTop(0);
+        rect.setBottom(viewport()->height() - 1);
+    }
+    return rect;
 }
 
 void InstanceView::scrollTo(const QModelIndex& index, ScrollHint hint)
 {
-    if (!index.isValid())
-        return;
-
     const QRect rect = visualRect(index);
-    if (hint == EnsureVisible && viewport()->rect().contains(rect)) {
-        viewport()->update(rect);
+    if (!rect.isValid()) {
+        return;
+    }
+    const int height = viewport()->height();
+    const int top = rect.top() - s_spacing;
+    const int bottom = rect.bottom() + s_spacing;
+    int delta = 0;
+    switch (hint) {
+        case EnsureVisible:
+            if (top < 0) {
+                delta = top;
+            } else if (bottom > height) {
+                delta = qMin(top, bottom - height + 1);
+            }
+            break;
+        case PositionAtTop:
+            delta = top;
+            break;
+        case PositionAtBottom:
+            delta = bottom - height + 1;
+            break;
+        case PositionAtCenter:
+            delta = rect.center().y() - height / 2;
+            break;
+    }
+    verticalScrollBar()->setValue(verticalScrollBar()->value() + delta);
+}
+
+/* ---- mouse ---- */
+
+void InstanceView::setHover(const QModelIndex& index, bool launch, int header)
+{
+    if (m_hovered != index || m_launchHovered != launch) {
+        viewport()->update(visualRect(m_hovered));
+        m_hovered = index;
+        m_launchHovered = launch;
+        viewport()->update(visualRect(m_hovered));
+    }
+    if (m_hoveredHeader != header) {
+        for (const int i : { m_hoveredHeader, header }) {
+            if (i >= 0 && i < m_groups.size()) {
+                viewport()->update(headerRect(m_groups.at(i)).translated(-offset()));
+            }
+        }
+        m_hoveredHeader = header;
+    }
+}
+
+void InstanceView::updateHover(const QPoint& viewportPos)
+{
+    const auto index = indexAt(viewportPos);
+    const bool launch = index.isValid() &&
+                        InstanceCardDelegate::launchButtonRect(visualRect(index), layoutDirection()).contains(viewportPos) &&
+                        InstanceCardDelegate::canLaunch(index);
+    int header = -1;
+    if (!index.isValid()) {
+        const int group = groupAt(viewportPos + offset());
+        if (group >= 0 && headerRect(m_groups.at(group)).contains(viewportPos + offset())) {
+            header = group;
+        }
+    }
+    setHover(index, launch, header);
+}
+
+bool InstanceView::viewportEvent(QEvent* event)
+{
+    if (event->type() == QEvent::Leave) {
+        setHover({}, false, -1);
+    }
+    return QAbstractItemView::viewportEvent(event);
+}
+
+void InstanceView::changeEvent(QEvent* event)
+{
+    if (event->type() == QEvent::FontChange || event->type() == QEvent::StyleChange || event->type() == QEvent::LayoutDirectionChange) {
+        scheduleDelayedItemsLayout();
+    }
+    QAbstractItemView::changeEvent(event);
+}
+
+void InstanceView::mousePressEvent(QMouseEvent* event)
+{
+    const QPoint pos = event->position().toPoint();
+    const QPersistentModelIndex index = indexAt(pos);
+    updateHover(pos);
+
+    m_pressedIndex = index;
+    m_pressedPosition = pos + offset();
+    m_pressedHeader.reset();
+    m_pressedLaunch = false;
+
+    if (event->button() == Qt::LeftButton) {
+        if (m_hoveredHeader >= 0) {
+            // Remember the name, the groups can be rebuilt before the button is released
+            m_pressedHeader = m_groups.at(m_hoveredHeader).text;
+            return;
+        }
+        m_pressedLaunch = m_launchHovered;
+    }
+
+    if (!index.isValid() || !(index.flags() & Qt::ItemIsEnabled)) {
+        // Finishes editing
+        selectionModel()->select(QModelIndex(), QItemSelectionModel::Select);
         return;
     }
 
-    verticalScrollBar()->setValue(verticalScrollToValue(index, rect, hint));
+    if (index != currentIndex()) {
+        m_cursorColumn = -1;
+    }
+    // Don't scroll, the item would move away from the cursor
+    const bool autoScroll = hasAutoScroll();
+    setAutoScroll(false);
+    selectionModel()->setCurrentIndex(index, QItemSelectionModel::ClearAndSelect);
+    setAutoScroll(autoScroll);
+
+    // signal handlers may change the model
+    emit pressed(index);
 }
 
-int InstanceView::verticalScrollToValue([[maybe_unused]] const QModelIndex& index, const QRect& rect, QListView::ScrollHint hint) const
+void InstanceView::mouseMoveEvent(QMouseEvent* event)
 {
-    const QRect area = viewport()->rect();
-    const bool above = (hint == QListView::EnsureVisible && rect.top() < area.top());
-    const bool below = (hint == QListView::EnsureVisible && rect.bottom() > area.bottom());
+    const QPoint pos = event->position().toPoint();
+    updateHover(pos);
 
-    int verticalValue = verticalScrollBar()->value();
-    QRect adjusted = rect.adjusted(-spacing(), -spacing(), spacing(), spacing());
-    if (hint == QListView::PositionAtTop || above)
-        verticalValue += adjusted.top();
-    else if (hint == QListView::PositionAtBottom || below)
-        verticalValue += qMin(adjusted.top(), adjusted.bottom() - area.height() + 1);
-    else if (hint == QListView::PositionAtCenter)
-        verticalValue += adjusted.top() - ((area.height() - adjusted.height()) / 2);
-    return verticalValue;
+    if (!(event->buttons() & Qt::LeftButton) || !m_pressedIndex.isValid() || m_pressedLaunch) {
+        return;
+    }
+    if ((m_pressedPosition - offset() - pos).manhattanLength() > QApplication::startDragDistance()) {
+        setState(DraggingState);
+        startDrag(model()->supportedDragActions());
+        setState(NoState);
+        stopAutoScroll();
+        m_pressedIndex = QModelIndex();
+    }
+}
+
+void InstanceView::mouseReleaseEvent(QMouseEvent* event)
+{
+    const QPoint pos = event->position().toPoint();
+    const QPersistentModelIndex index = indexAt(pos);
+    updateHover(pos);
+
+    const auto header = std::exchange(m_pressedHeader, std::nullopt);
+    const bool launch = std::exchange(m_pressedLaunch, false);
+    setState(NoState);
+    if (event->button() != Qt::LeftButton) {
+        return;
+    }
+
+    if (header) {
+        if (m_hoveredHeader >= 0 && m_groups.at(m_hoveredHeader).text == *header && !m_forceExpanded) {
+            auto& group = m_groups[m_hoveredHeader];
+            group.collapsed = !group.collapsed;
+            const bool collapsed = group.collapsed;
+            layoutGroups();
+            emit groupStateChanged(*header, collapsed);
+        }
+        return;
+    }
+
+    if (!index.isValid() || index != m_pressedIndex) {
+        return;
+    }
+    if (launch) {
+        if (m_launchHovered) {
+            emit launchRequested(index);
+        }
+        return;
+    }
+    emit clicked(index);
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    if (index.isValid() && (index.flags() & Qt::ItemIsEnabled) &&
+        style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, &option, this)) {
+        emit activated(index);
+    }
+}
+
+void InstanceView::mouseDoubleClickEvent(QMouseEvent* event)
+{
+    const QPersistentModelIndex index = indexAt(event->position().toPoint());
+    if (event->button() != Qt::LeftButton || !index.isValid() || !(index.flags() & Qt::ItemIsEnabled) || m_pressedIndex != index ||
+        m_launchHovered) {
+        // Treat it as two separate clicks
+        mousePressEvent(event);
+        return;
+    }
+    // signal handlers may change the model
+    emit doubleClicked(index);
+
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    if (index.isValid() && !style()->styleHint(QStyle::SH_ItemView_ActivateItemOnSingleClick, &option, this)) {
+        emit activated(index);
+    }
+}
+
+/* ---- painting ---- */
+
+void InstanceView::setPaintCat(bool visible)
+{
+    delete m_cat;
+    m_cat = nullptr;
+    if (visible) {
+        m_cat = new CatPainter(APPLICATION->themeManager()->getCatPack(), this);
+        connect(m_cat, &CatPainter::updateFrame, this, [this] { viewport()->update(m_cat->lastRect()); });
+    }
+    viewport()->update();
+}
+
+void InstanceView::showEvent(QShowEvent* event)
+{
+    if (m_cat) {
+        m_cat->setPaused(false);
+    }
+    QAbstractItemView::showEvent(event);
+}
+
+void InstanceView::hideEvent(QHideEvent* event)
+{
+    if (m_cat) {
+        m_cat->setPaused(true);
+    }
+    QAbstractItemView::hideEvent(event);
+}
+
+void InstanceView::setPlaceholder(const QString& title, const QString& text)
+{
+    if (m_placeholderTitle == title && m_placeholderText == text) {
+        return;
+    }
+    m_placeholderTitle = title;
+    m_placeholderText = text;
+    viewport()->update();
+}
+
+void InstanceView::paintEvent(QPaintEvent* event)
+{
+    ensureLayout();
+
+    QPainter painter(viewport());
+    if (m_cat) {
+        m_cat->paint(&painter, viewport()->rect());
+    }
+    if (m_groups.isEmpty()) {
+        paintPlaceholder(&painter);
+        return;
+    }
+
+    const QPoint origin = offset();
+    const QRect exposed = event->rect().translated(origin);
+    // Often it's only a few cards that are far away from each other
+    const QRegion region = event->region();
+    const auto isDirty = [&region](const QRect& rect) { return region.rectCount() == 1 || region.intersects(rect); };
+
+    for (int i = 0; i < m_groups.size(); i++) {
+        const auto& group = m_groups.at(i);
+        const QRect rect = headerRect(group);
+        if (rect.isValid() && rect.intersects(exposed) && isDirty(rect.translated(-origin))) {
+            paintHeader(&painter, group, rect.translated(-origin), i == m_hoveredHeader);
+        }
+        if (i == m_dropTarget) {
+            const auto c = UiKit::colors(palette());
+            const QRect target = QRect(rect.left(), group.top, rect.width(), group.bottom() - group.top).translated(-origin);
+            UiKit::drawPanel(&painter, target, UiKit::s_cardRadius, UiKit::withAlpha(c.accent, 0.08), c.accent);
+        }
+    }
+
+    QStyleOptionViewItem option;
+    initViewItemOption(&option);
+    option.widget = this;
+    forEachItemIn(exposed, [&](int row, const QRect& rect) {
+        if (const QRect visible = rect.translated(-origin); isDirty(visible)) {
+            paintItem(&painter, option, visible, model()->index(row, 0));
+        }
+    });
+}
+
+void InstanceView::paintItem(QPainter* painter, const QStyleOptionViewItem& base, const QRect& rect, const QModelIndex& index) const
+{
+    QStyleOptionViewItem option(base);
+    option.rect = rect;
+    option.state.setFlag(QStyle::State_Selected, selectionModel()->isSelected(index));
+    option.state.setFlag(QStyle::State_HasFocus, hasFocus() && index == currentIndex());
+    option.state.setFlag(QStyle::State_MouseOver, index == m_hovered);
+    option.state.setFlag(QStyle::State_Enabled, isEnabled() && (index.flags() & Qt::ItemIsEnabled));
+    itemDelegate()->paint(painter, option, index);
+}
+
+void InstanceView::paintHeader(QPainter* painter, const VisualGroup& group, const QRect& rect, bool hovered) const
+{
+    const auto c = UiKit::colors(palette());
+    const auto alignment = Qt::AlignVCenter | (isRightToLeft() ? Qt::AlignRight : Qt::AlignLeft);
+    const auto place = [&](int from, int width) {
+        return QStyle::visualRect(layoutDirection(), rect, QRect(rect.left() + from, rect.top(), width, rect.height()));
+    };
+
+    int x = 10;
+    if (!group.iconKey.isEmpty()) {
+        APPLICATION->icons()->getIcon(group.iconKey).paint(painter, place(x, 16));
+        x += 23;
+    }
+
+    QFont font = this->font();
+    font.setWeight(QFont::DemiBold);
+    font.setPointSizeF(font.pointSizeF() - 1);
+    const QFontMetrics metrics(font);
+    const QString title = metrics.elidedText(group.text.isEmpty() ? tr("Ungrouped") : group.text, Qt::ElideRight, rect.width() - x - 60);
+    const int titleWidth = metrics.horizontalAdvance(title) + 2;
+    painter->setFont(font);
+    painter->setPen(hovered ? c.text : c.muted);
+    painter->drawText(place(x, titleWidth), alignment, title);
+    x += titleWidth + 4;
+
+    // It's always there for collapsed groups, otherwise it would only be a distraction
+    if (hovered || isCollapsed(group)) {
+        const auto chevron = isCollapsed(group) ? QStringLiteral("chevron-right") : QStringLiteral("chevron-down");
+        QRect arrow(0, 0, 14, 14);
+        arrow.moveCenter(place(x, 14).center() + QPoint(0, 1));
+        UiKit::icon(chevron, hovered ? c.text : c.muted).paint(painter, arrow);
+        x += 20;
+    }
+    if (isCollapsed(group)) {
+        painter->setPen(c.muted);
+        painter->drawText(place(x, 60), alignment, QLocale().toString(group.items.size()));
+    }
+}
+
+void InstanceView::paintPlaceholder(QPainter* painter) const
+{
+    if (m_placeholderTitle.isEmpty()) {
+        return;
+    }
+    const auto c = UiKit::colors(palette());
+    const QRect area = viewport()->rect().adjusted(40, 0, -40, 0);
+    QFont font = this->font();
+    font.setPointSizeF(font.pointSizeF() * 1.5);
+    font.setWeight(QFont::DemiBold);
+    const int middle = area.center().y();
+    painter->setFont(font);
+    painter->setPen(c.text);
+    painter->drawText(QRect(area.left(), 0, area.width(), middle), Qt::AlignHCenter | Qt::AlignBottom | Qt::TextWordWrap,
+                      m_placeholderTitle);
+    painter->setFont(this->font());
+    painter->setPen(c.muted);
+    painter->drawText(QRect(area.left(), middle + 8, area.width(), area.height() - middle - 8),
+                      Qt::AlignHCenter | Qt::AlignTop | Qt::TextWordWrap, m_placeholderText);
+}
+
+void InstanceView::resizeEvent([[maybe_unused]] QResizeEvent* event)
+{
+    m_cursorColumn = -1;
+    ensureLayout();
+    layoutGroups();
+}
+
+/* ---- drag and drop ---- */
+
+void InstanceView::setDropTarget(int group)
+{
+    if (m_dropTarget != group) {
+        m_dropTarget = group;
+        viewport()->update();
+    }
+}
+
+void InstanceView::dragEnterEvent(QDragEnterEvent* event)
+{
+    event->accept();
+}
+
+void InstanceView::dragMoveEvent(QDragMoveEvent* event)
+{
+    ensureLayout();
+    if (event->source() == this) {
+        const int group = groupAt(event->position().toPoint() + offset());
+        setDropTarget(group);
+        event->setAccepted(group >= 0);
+        if (group >= 0) {
+            event->setDropAction(Qt::MoveAction);
+        }
+        return;
+    }
+    event->accept();
+}
+
+void InstanceView::dragLeaveEvent([[maybe_unused]] QDragLeaveEvent* event)
+{
+    setDropTarget(-1);
+}
+
+void InstanceView::dropEvent(QDropEvent* event)
+{
+    ensureLayout();
+    setDropTarget(-1);
+    stopAutoScroll();
+    setState(NoState);
+
+    const auto* mimeData = event->mimeData();
+    if (!mimeData) {
+        return;
+    }
+
+    if (event->source() == this) {
+        const int group = groupAt(event->position().toPoint() + offset());
+        if (group < 0 || !(event->possibleActions() & Qt::MoveAction)) {
+            return;
+        }
+        const QString name = m_groups.at(group).text;
+        event->setDropAction(Qt::MoveAction);
+        event->accept();
+        APPLICATION->instances()->setInstanceGroup(QString::fromUtf8(mimeData->data("application/x-instanceid")), name);
+        return;
+    }
+
+    // files dropped from outside?
+    if (mimeData->hasUrls()) {
+        event->accept();
+        emit droppedURLs(mimeData->urls());
+    }
+}
+
+void InstanceView::startDrag(Qt::DropActions supportedActions)
+{
+    const QModelIndex index = m_pressedIndex;
+    if (!index.isValid()) {
+        return;
+    }
+    QMimeData* mimeData = model()->mimeData({ index });
+    if (!mimeData) {
+        return;
+    }
+
+    const QRect rect = geometryRect(index);
+    QPixmap pixmap(rect.size() * devicePixelRatio());
+    pixmap.setDevicePixelRatio(devicePixelRatio());
+    pixmap.fill(Qt::transparent);
+    {
+        QPainter painter(&pixmap);
+        painter.setOpacity(0.85);
+        QStyleOptionViewItem option;
+        initViewItemOption(&option);
+        option.rect = QRect({}, rect.size());
+        option.state |= QStyle::State_Selected;
+        itemDelegate()->paint(&painter, option, index);
+    }
+
+    auto* drag = new QDrag(this);
+    drag->setPixmap(pixmap);
+    drag->setMimeData(mimeData);
+    drag->setHotSpot(m_pressedPosition - rect.topLeft());
+    drag->exec(supportedActions, Qt::MoveAction);
+}
+
+/* ---- keyboard ---- */
+
+QModelIndex InstanceView::firstIndex() const
+{
+    ensureLayout();
+    const auto first = std::ranges::find_if(m_groups, [](const VisualGroup& g) { return g.bodyHeight > 0; });
+    return first != m_groups.end() ? model()->index(first->items.first(), 0) : QModelIndex();
+}
+
+QModelIndex InstanceView::moveCursor(QAbstractItemView::CursorAction cursorAction, [[maybe_unused]] Qt::KeyboardModifiers modifiers)
+{
+    const auto current = currentIndex();
+    auto [group, item] = positionOf(current);
+    if (group < 0) {
+        return firstIndex();
+    }
+
+    const auto at = [this](int groupIndex, int itemIndex) { return model()->index(m_groups.at(groupIndex).items.at(itemIndex), 0); };
+    // closest group in the given direction that has visible items
+    const auto neighbor = [this](int from, int step) {
+        int i = from + step;
+        while (i >= 0 && i < m_groups.size() && m_groups.at(i).bodyHeight == 0) {
+            i += step;
+        }
+        return i >= 0 && i < m_groups.size() ? i : -1;
+    };
+    const auto lastOf = [this](int groupIndex) { return static_cast<int>(m_groups.at(groupIndex).items.size()) - 1; };
+
+    if (isRightToLeft() && (cursorAction == MoveLeft || cursorAction == MoveRight)) {
+        cursorAction = cursorAction == MoveLeft ? MoveRight : MoveLeft;
+    }
+    if (m_cursorColumn < 0) {
+        m_cursorColumn = item % m_columns;
+    }
+
+    switch (cursorAction) {
+        case MoveUp:
+        case MoveDown:
+        case MovePageUp:
+        case MovePageDown: {
+            const bool down = cursorAction == MoveDown || cursorAction == MovePageDown;
+            const bool page = cursorAction == MovePageUp || cursorAction == MovePageDown;
+            int steps = page ? qMax(1, viewport()->height() / (m_itemSize.height() + s_spacing) - 1) : 1;
+            for (; steps > 0; steps--) {
+                const int row = item / m_columns;
+                if (down) {
+                    if (row < lastOf(group) / m_columns) {
+                        item = qMin((row + 1) * m_columns + m_cursorColumn, lastOf(group));
+                    } else if (const int next = neighbor(group, 1); next >= 0) {
+                        group = next;
+                        item = qMin(m_cursorColumn, lastOf(group));
+                    } else {
+                        break;
+                    }
+                } else {
+                    if (row > 0) {
+                        item = (row - 1) * m_columns + m_cursorColumn;
+                    } else if (const int previous = neighbor(group, -1); previous >= 0) {
+                        group = previous;
+                        item = qMin(lastOf(group) / m_columns * m_columns + m_cursorColumn, lastOf(group));
+                    } else {
+                        break;
+                    }
+                }
+            }
+            return at(group, item);
+        }
+        case MoveLeft:
+        case MovePrevious:
+            if (item > 0) {
+                item--;
+            } else if (const int previous = neighbor(group, -1); previous >= 0) {
+                group = previous;
+                item = lastOf(group);
+            }
+            break;
+        case MoveRight:
+        case MoveNext:
+            if (item < lastOf(group)) {
+                item++;
+            } else if (const int next = neighbor(group, 1); next >= 0) {
+                group = next;
+                item = 0;
+            }
+            break;
+        case MoveHome:
+            item -= item % m_columns;
+            break;
+        case MoveEnd:
+            item = qMin(item - item % m_columns + m_columns - 1, lastOf(group));
+            break;
+    }
+    m_cursorColumn = item % m_columns;
+    return at(group, item);
 }

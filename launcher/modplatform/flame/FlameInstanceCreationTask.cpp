@@ -839,30 +839,6 @@ void FlameCreationTask::finishInstall()
         setManagedPack(m_oldInstance.value_or(nullptr));
     }
 
-    if (shouldOverride()) {
-        bool deleteFailed = false;
-
-        setAbortable(false);
-        setStatus(tr("Removing old conflicting files..."));
-        qDebug() << "Removing old files";
-
-        for (const QString& path : m_filesToRemove) {
-            if (!QFile::exists(path)) {
-                continue;
-            }
-
-            qDebug() << "Removing" << path;
-
-            if (!QFile::remove(path)) {
-                qCritical() << "Could not remove" << path;
-                deleteFailed = true;
-            }
-        }
-
-        if (deleteFailed) {
-            emitFailed(tr("Failed to remove old conflicting files."));
-            return;
-        }
-    }
+    // The old files are removed once the new ones are in place, see InstanceList::commitStagedInstance()
     downloadFiles(m_newInstance.get());
 }

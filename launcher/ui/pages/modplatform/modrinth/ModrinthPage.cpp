@@ -46,18 +46,14 @@
 #include "Markdown.h"
 #include "StringUtils.h"
 
-#include "ui/widgets/ProjectItem.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 #include <QComboBox>
 #include <QKeyEvent>
 #include <QPushButton>
 
 ModrinthPage::ModrinthPage(NewInstanceDialog* dialog, QWidget* parent)
-    : QWidget(parent)
-    , m_ui(new Ui::ModrinthPage)
-    , m_dialog(dialog)
-    , m_model(new Modrinth::ModpackListModel(this))
-    , m_fetchProgress(this, false)
+    : QWidget(parent), m_ui(new Ui::ModrinthPage), m_dialog(dialog), m_model(new Modrinth::ModpackListModel(this))
 {
     m_ui->setupUi(this);
     createFilterWidget();
@@ -79,12 +75,6 @@ ModrinthPage::ModrinthPage(NewInstanceDialog* dialog, QWidget* parent)
         m_searchTimer.start(350);
     });
 
-    m_fetchProgress.hideIfInactive(true);
-    m_fetchProgress.setFixedHeight(24);
-    m_fetchProgress.progressFormat("");
-
-    m_ui->verticalLayout->insertWidget(1, &m_fetchProgress);
-
     m_ui->sortByBox->addItem(tr("Sort by Relevance"));
     m_ui->sortByBox->addItem(tr("Sort by Total Downloads"));
     m_ui->sortByBox->addItem(tr("Sort by Follows"));
@@ -95,8 +85,14 @@ ModrinthPage::ModrinthPage(NewInstanceDialog* dialog, QWidget* parent)
     connect(m_ui->packView->selectionModel(), &QItemSelectionModel::currentChanged, this, &ModrinthPage::onSelectionChanged);
     connect(m_ui->versionSelectionBox, &QComboBox::currentIndexChanged, this, &ModrinthPage::onVersionSelectionChanged);
 
-    m_ui->packView->setItemDelegate(new ProjectItemDelegate(this));
     m_ui->packDescription->setMetaEntry(metaEntryBase());
+    m_browser = new PackBrowser(this, { .search = m_ui->searchEdit,
+                                        .actions = { m_ui->sortByBox },
+                                        .filterButton = m_ui->filterButton,
+                                        .filters = m_filterWidget.get(),
+                                        .views = { m_ui->packView },
+                                        .version = m_ui->versionSelectionBox,
+                                        .description = m_ui->packDescription });
 }
 
 ModrinthPage::~ModrinthPage()
@@ -111,6 +107,9 @@ void ModrinthPage::retranslate()
 
 void ModrinthPage::openedImpl()
 {
+    if (!m_categoriesTask->isRunning() && !m_categoriesTask->isFinished()) {
+        m_categoriesTask->start();
+    }
     BasePage::openedImpl();
     suggestCurrent();
     triggerSearch();
@@ -132,7 +131,7 @@ void ModrinthPage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelI
         return;
     }
 
-    auto name = m_current->name;
+    updateUI();
 
     if (!m_current->extraDataLoaded) {
         qDebug() << "Loading modrinth modpack information";
@@ -168,9 +167,6 @@ void ModrinthPage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelI
 
         m_job = job;
         m_job->start();
-
-    } else {
-        updateUI();
     }
 
     if (!m_current->versionsLoaded || m_filterWidget->changed()) {
@@ -219,12 +215,7 @@ void ModrinthPage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelI
 
     } else {
         for (const auto& version : m_current->versions) {
-            if (!version.version.contains(version.versionNumber)) {
-                m_ui->versionSelectionBox->addItem(QString("%1 - %2").arg(version.version, version.versionNumber),
-                                                   QVariant(version.fileId));
-            } else {
-                m_ui->versionSelectionBox->addItem(version.version, QVariant(version.fileId));
-            }
+            m_ui->versionSelectionBox->addItem(version.getVersionDisplayString(), QVariant(version.fileId));
         }
 
         suggestCurrent();
@@ -233,71 +224,15 @@ void ModrinthPage::onSelectionChanged(QModelIndex curr, [[maybe_unused]] QModelI
 
 void ModrinthPage::updateUI()
 {
-    QString text = "";
-
-    if (m_current->websiteUrl.isEmpty()) {
-        text = m_current->name;
-    } else {
-        text = "<a href=\"" + m_current->websiteUrl + "\">" + m_current->name + "</a>";
+    QString text;
+    if (m_current->extraDataLoaded && m_current->extraData.status == "archived") {
+        text = "<p>" +
+               tr("<b>This project has been archived. It will not receive any further updates unless the author decides "
+                  "to unarchive the project.</b>") +
+               "</p>";
     }
-
-    if (!m_current->authors.empty()) {
-        auto authorToStr = [](ModPlatform::ModpackAuthor& author) {
-            if (author.url.isEmpty()) {
-                return author.name;
-            }
-            return QString("<a href=\"%1\">%2</a>").arg(author.url, author.name);
-        };
-        QStringList authorStrs;
-        for (auto& author : m_current->authors) {
-            authorStrs.push_back(authorToStr(author));
-        }
-        text += "<br>" + tr(" by ") + authorStrs.join(", ");
-    }
-
-    if (m_current->extraDataLoaded) {
-        if (m_current->extraData.status == "archived") {
-            text += "<br><br>" + tr("<b>This project has been archived. It will not receive any further updates unless the author decides "
-                                    "to unarchive the project.</b>");
-        }
-
-        if (!m_current->extraData.donate.isEmpty()) {
-            text += "<br><br>" + tr("Donate information: ");
-            auto donateToStr = [](ModPlatform::DonationData& donate) -> QString {
-                return QString("<a href=\"%1\">%2</a>").arg(donate.url, donate.platform);
-            };
-            QStringList donates;
-            for (auto& donate : m_current->extraData.donate) {
-                donates.append(donateToStr(donate));
-            }
-            text += donates.join(", ");
-        }
-
-        if (!m_current->extraData.issuesUrl.isEmpty() || !m_current->extraData.sourceUrl.isEmpty() ||
-            !m_current->extraData.wikiUrl.isEmpty() || !m_current->extraData.discordUrl.isEmpty()) {
-            text += "<br><br>" + tr("External links:") + "<br>";
-        }
-
-        if (!m_current->extraData.issuesUrl.isEmpty()) {
-            text += "- " + tr("Issues: <a href=%1>%1</a>").arg(m_current->extraData.issuesUrl) + "<br>";
-        }
-        if (!m_current->extraData.wikiUrl.isEmpty()) {
-            text += "- " + tr("Wiki: <a href=%1>%1</a>").arg(m_current->extraData.wikiUrl) + "<br>";
-        }
-        if (!m_current->extraData.sourceUrl.isEmpty()) {
-            text += "- " + tr("Source code: <a href=%1>%1</a>").arg(m_current->extraData.sourceUrl) + "<br>";
-        }
-        if (!m_current->extraData.discordUrl.isEmpty()) {
-            text += "- " + tr("Discord: <a href=%1>%1</a>").arg(m_current->extraData.discordUrl) + "<br>";
-        }
-    }
-
-    text += "<hr>";
-
-    text += markdownToHTML(m_current->extraData.body.toUtf8());
-
-    m_ui->packDescription->setHtml(StringUtils::htmlListPatch(text + m_current->description));
-    m_ui->packDescription->flush();
+    text += m_current->extraData.body.isEmpty() ? m_current->description : markdownToHTML(m_current->extraData.body.toUtf8());
+    m_browser->showProject(ProjectHeader::infoFor(*m_current, displayName()), StringUtils::htmlListPatch(text));
 }
 
 void ModrinthPage::suggestCurrent()
@@ -337,7 +272,7 @@ void ModrinthPage::triggerSearch()
     bool filterChanged = m_filterWidget->changed();
     const auto searchTerm = m_ui->searchEdit->text();
     m_model->searchWithTerm(searchTerm, m_ui->sortByBox->currentIndex(), m_filterWidget->getFilter(), filterChanged);
-    m_fetchProgress.watch(m_model->activeSearchJob().get());
+    m_browser->watch(m_model->activeSearchJob().get());
 
     if (searchTerm.startsWith('#') && !searchTerm.mid(1).trimmed().isEmpty()) {
         const auto selectProject = [this, searchTerm] {
@@ -388,8 +323,6 @@ void ModrinthPage::createFilterWidget()
         old->deleteLater();
     }
 
-    connect(m_ui->filterButton, &QPushButton::clicked, this, [this] { m_filterWidget->setHidden(!m_filterWidget->isHidden()); });
-
     connect(m_filterWidget.get(), &ModFilterWidget::filterChanged, this, &ModrinthPage::triggerSearch);
     auto [categoriesTask, response] = ModrinthAPI::get().getModCategories();
     m_categoriesTask = categoriesTask;
@@ -397,5 +330,4 @@ void ModrinthPage::createFilterWidget()
         auto categories = ModrinthAPI::loadCategories(*response, "modpack");
         m_filterWidget->setCategories(categories);
     });
-    m_categoriesTask->start();
 }

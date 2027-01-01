@@ -19,6 +19,8 @@
 
 #pragma once
 
+#include <algorithm>
+
 #include <QList>
 #include <QMetaType>
 #include <QSet>
@@ -244,19 +246,19 @@ struct IndexedVersion {
 
     QString getVersionDisplayString() const
     {
-        auto releaseType = versionType.isValid() ? QString(" [%1]").arg(versionType.toString()) : "";
-        auto versionStr = !version.contains(versionNumber) ? versionNumber : "";
-        QString gameVersion = "";
-        for (const auto& v : mcVersion) {
-            if (version.contains(v)) {
-                gameVersion = "";
-                break;
-            }
-            if (gameVersion.isEmpty()) {
-                gameVersion = QObject::tr(" for %1").arg(v);
-            }
+        QString text = version;
+        const bool hasGameVersion = std::ranges::any_of(mcVersion, [this](const QString& v) { return version.contains(v); });
+        if (!hasGameVersion && !mcVersion.isEmpty()) {
+            text += QObject::tr(" for %1").arg(mcVersion.first());
         }
-        return QString("%1%2 — %3%4").arg(version, gameVersion, versionStr, releaseType);
+        if (!versionNumber.isEmpty() && !version.contains(versionNumber)) {
+            text += " · " + versionNumber;
+        }
+        // most of them are releases
+        if (versionType.isValid() && versionType != IndexedVersionType::Release) {
+            text += " · " + versionType.toString();
+        }
+        return text;
     }
 };
 

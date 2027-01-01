@@ -21,9 +21,11 @@
 #include <QCoreApplication>
 #include <QCryptographicHash>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QMessageBox>
-#include <QtConcurrentRun>
+#include <QtConcurrentMap>
 #include <algorithm>
+#include <memory>
 #include <utility>
 #include "Json.h"
 #include "MMCZip.h"
@@ -43,7 +45,8 @@ ModrinthPackExportTask::ModrinthPackExportTask(const QString& name,
                                                bool optionalFiles,
                                                MinecraftInstance* instance,
                                                const QString& output,
-                                               MMCZip::FilterFileFunction filter)
+                                               MMCZip::FilterFileFunction filter,
+                                               MMCZip::FilterFileFunction directoryFilter)
     : name(name)
     , version(version)
     , summary(summary)
@@ -52,6 +55,7 @@ ModrinthPackExportTask::ModrinthPackExportTask(const QString& name,
     , gameRoot(instance->gameRoot())
     , output(output)
     , filter(std::move(filter))
+    , directoryFilter(std::move(directoryFilter))
 {}
 
 void ModrinthPackExportTask::executeTask()
@@ -76,7 +80,7 @@ void ModrinthPackExportTask::collectFiles()
     QCoreApplication::processEvents();
 
     files.clear();
-    if (!MMCZip::collectFileListRecursively(instance->gameRoot(), nullptr, &files, filter)) {
+    if (!MMCZip::collectFileListRecursively(instance->gameRoot(), nullptr, &files, filter, directoryFilter)) {
         emitFailed(tr("Could not search for files"));
         return;
     }
@@ -88,12 +92,65 @@ void ModrinthPackExportTask::collectFiles()
     connect(instance->loaderModList(), &ModFolderModel::updateFinished, this, &ModrinthPackExportTask::collectHashes);
 }
 
+namespace {
+struct HashedFile {
+    QString relative;
+    QFileInfo file;
+    // from the metadata
+    QUrl url;
+    ModPlatform::SideType side;
+
+    QString sha1;
+    QString sha512;
+    qint64 size = -1;
+};
+
+/// Runs in multiple threads at once
+void calculateHashes(HashedFile& file)
+{
+    QFile openFile(file.file.absoluteFilePath());
+    if (!openFile.open(QFile::ReadOnly)) {
+        qWarning() << "Could not open" << file.file << "for hashing:" << openFile.errorString();
+        return;
+    }
+    QCryptographicHash sha1(QCryptographicHash::Sha1);
+    QCryptographicHash sha512(QCryptographicHash::Sha512);
+    QByteArray buffer(1024 * 1024, Qt::Uninitialized);
+    qint64 size = 0;
+    while (true) {
+        const auto read = openFile.read(buffer.data(), buffer.size());
+        if (read < 0) {
+            qWarning() << "Could not read" << file.file << "error:" << openFile.errorString();
+            return;
+        }
+        if (read == 0) {
+            break;
+        }
+        const QByteArrayView data(buffer.constData(), read);
+        sha512.addData(data);
+        if (!file.url.isEmpty()) {
+            sha1.addData(data);
+        }
+        size += read;
+    }
+    file.sha1 = sha1.result().toHex();
+    file.sha512 = sha512.result().toHex();
+    file.size = size;
+}
+}  // namespace
+
 void ModrinthPackExportTask::collectHashes()
 {
+    disconnect(instance->loaderModList(), &ModFolderModel::updateFinished, this, &ModrinthPackExportTask::collectHashes);
     setStatus(tr("Finding file hashes..."));
-    for (const QFileInfo& file : files) {
-        QCoreApplication::processEvents();
 
+    QHash<QString, const Mod*> mods;
+    for (const auto* mod : instance->loaderModList()->allMods()) {
+        mods.insert(mod->fileinfo().absoluteFilePath(), mod);
+    }
+
+    auto hashed = std::make_shared<QList<HashedFile>>();
+    for (const QFileInfo& file : files) {
         const QString relative = gameRoot.relativeFilePath(file.absoluteFilePath());
         // require sensible file types
         if (!std::ranges::any_of(PREFIXES, [&relative](const QString& prefix) { return relative.startsWith(prefix); })) {
@@ -105,47 +162,41 @@ void ModrinthPackExportTask::collectHashes()
             continue;
         }
 
-        QFile openFile(file.absoluteFilePath());
-        if (!openFile.open(QFile::ReadOnly)) {
-            qWarning() << "Could not open" << file << "for hashing:" << openFile.errorString();
-            continue;
-        }
-
-        const QByteArray data = openFile.readAll();
-        if (openFile.error() != QFileDevice::NoError) {
-            qWarning() << "Could not read" << file << "error:" << openFile.errorString();
-            continue;
-        }
-        auto sha512 = Hashing::hash(data, Hashing::Algorithm::Sha512);
-
-        auto allMods = instance->loaderModList()->allMods();
-        if (auto modIter = std::find_if(allMods.begin(), allMods.end(), [&file](Mod* mod) { return mod->fileinfo() == file; });
-            modIter != allMods.end()) {
-            const Mod* mod = *modIter;
-            if (mod->metadata() != nullptr) {
-                const QUrl& url = mod->metadata()->url;
-                // ensure the url is permitted on modrinth.com
-                if (!url.isEmpty() && BuildConfig.MODRINTH_MRPACK_HOSTS.contains(url.host())) {
-                    qDebug() << "Resolving" << relative << "from index";
-
-                    auto sha1 = Hashing::hash(data, Hashing::Algorithm::Sha1);
-
-                    ResolvedFile resolvedFile{ sha1, sha512, url.toEncoded(), openFile.size(), mod->metadata()->side };
-                    resolvedFiles[relative] = resolvedFile;
-
-                    // nice! we've managed to resolve based on local metadata!
-                    // no need to enqueue it
-                    continue;
-                }
+        HashedFile entry{ .relative = relative, .file = file, .url = {}, .side = {}, .sha1 = {}, .sha512 = {} };
+        if (const auto* mod = mods.value(file.absoluteFilePath()); mod && mod->metadata() != nullptr) {
+            const QUrl& url = mod->metadata()->url;
+            // ensure the url is permitted on modrinth.com
+            if (!url.isEmpty() && BuildConfig.MODRINTH_MRPACK_HOSTS.contains(url.host())) {
+                entry.url = url;
+                entry.side = mod->metadata()->side;
             }
         }
-
-        qDebug() << "Enqueueing" << relative << "for Modrinth query";
-        pendingHashes[relative] = sha512;
+        hashed->append(entry);
     }
 
-    setAbortable(true);
-    makeApiRequest();
+    auto* watcher = new QFutureWatcher<void>(this);
+    connect(watcher, &QFutureWatcherBase::progressValueChanged, this,
+            [this, watcher](int value) { setProgress(value, watcher->progressMaximum()); });
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, hashed] {
+        watcher->deleteLater();
+        for (const auto& file : std::as_const(*hashed)) {
+            if (file.size < 0) {
+                continue;
+            }
+            if (!file.url.isEmpty()) {
+                qDebug() << "Resolving" << file.relative << "from index";
+                // nice! we've managed to resolve based on local metadata!
+                // no need to enqueue it
+                resolvedFiles[file.relative] = ResolvedFile{ file.sha1, file.sha512, file.url.toEncoded(), file.size, file.side };
+            } else {
+                qDebug() << "Enqueueing" << file.relative << "for Modrinth query";
+                pendingHashes[file.relative] = file.sha512;
+            }
+        }
+        setAbortable(true);
+        makeApiRequest();
+    });
+    watcher->setFuture(QtConcurrent::map(*hashed, calculateHashes));
 }
 
 void ModrinthPackExportTask::makeApiRequest()

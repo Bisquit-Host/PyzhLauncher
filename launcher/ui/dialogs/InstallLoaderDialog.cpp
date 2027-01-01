@@ -190,9 +190,12 @@ bool InstallLoaderDialog::resolveLoaderConflicts(InstallLoaderPage* page)
         QAbstractButton* disableButton = conflict->canBeDisabled() ? msgBox->addButton(tr("Disable it"), QMessageBox::ActionRole) : nullptr;
         QAbstractButton* uninstallButton =
             conflict->isRemovable() ? msgBox->addButton(tr("Uninstall it"), QMessageBox::DestructiveRole) : nullptr;
+
+        // The box deletes itself when it's closed, so the answer has to be remembered before that
+        const QAbstractButton* clicked = nullptr;
+        connect(msgBox, &QMessageBox::buttonClicked, msgBox, [&clicked](const QAbstractButton* button) { clicked = button; });
         msgBox->exec();
 
-        auto* clicked = msgBox->clickedButton();
         if (clicked == keepButton)
             continue;
         if (disableButton && clicked == disableButton) {

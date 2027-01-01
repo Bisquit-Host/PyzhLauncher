@@ -1,6 +1,8 @@
 #include "InstanceTask.h"
+
 #include <QApplication>
 #include <QDir>
+#include <QFileInfo>
 
 #include "Application.h"
 #include "minecraft/MinecraftInstance.h"
@@ -45,12 +47,15 @@ ShouldUpdate askIfShouldUpdate(QWidget* parent, const QString& originalVersionNa
     QAbstractButton* update = info->addButton(QObject::tr("Update existing instance"), QMessageBox::AcceptRole);
     QAbstractButton* skip = info->addButton(QObject::tr("Create new instance"), QMessageBox::ResetRole);
 
+    // The box deletes itself when it's closed, so the answer has to be remembered before that
+    const QAbstractButton* clicked = nullptr;
+    QObject::connect(info, &QMessageBox::buttonClicked, info, [&clicked](const QAbstractButton* button) { clicked = button; });
     info->exec();
 
-    if (info->clickedButton() == update) {
+    if (clicked == update) {
         return ShouldUpdate::Update;
     }
-    if (info->clickedButton() == skip) {
+    if (clicked == skip) {
         return ShouldUpdate::SkipUpdating;
     }
     return ShouldUpdate::Cancel;
@@ -107,6 +112,26 @@ ShouldDeleteSaves askIfShouldDeleteSaves(QWidget* parent)
                                                 QMessageBox::Question, QMessageBox::No | QMessageBox::Yes);
     auto result = dialog->exec();
     return result == QMessageBox::Yes ? ShouldDeleteSaves::Yes : ShouldDeleteSaves::No;
+}
+
+void InstanceTask::overrideLike(const InstanceTask& task)
+{
+    setOverride(task.shouldOverride(), task.originalInstanceID());
+    m_filesToRemove = task.m_filesToRemove;
+}
+
+QStringList InstanceTask::obsoleteFiles(const QString& stagingPath, const QString& instancePath) const
+{
+    const QDir instance(instancePath);
+    const QDir staging(stagingPath);
+    QStringList files;
+    for (const auto& path : m_filesToRemove) {
+        if (!QFileInfo::exists(staging.absoluteFilePath(instance.relativeFilePath(path)))) {
+            files.append(path);
+        }
+    }
+    files.removeDuplicates();
+    return files;
 }
 
 void InstanceTask::scheduleToDelete(QWidget* parent, const QDir& dir, const QString& path, bool checkDisabled)

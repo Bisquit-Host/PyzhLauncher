@@ -42,9 +42,6 @@ DataPackPage::DataPackPage(MinecraftInstance* instance, DataPackFolderModel* mod
 
     auto* updateMenu = new QMenu(this);
 
-    auto* update = updateMenu->addAction(m_ui->actionUpdateItem->text());
-    connect(update, &QAction::triggered, this, &DataPackPage::updateDataPacks);
-
     updateMenu->addAction(m_ui->actionResetItemMetadata);
     connect(m_ui->actionResetItemMetadata, &QAction::triggered, this, &DataPackPage::deleteDataPackMetadata);
 
@@ -56,6 +53,7 @@ DataPackPage::DataPackPage(MinecraftInstance* instance, DataPackFolderModel* mod
 
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+    m_ui->actionsToolbar->setPrimaryActions({ m_ui->actionDownloadItem, m_ui->actionUpdateItem, m_ui->actionAddItem });
 }
 
 void DataPackPage::updateFrame(const QModelIndex& current)
@@ -97,6 +95,8 @@ void DataPackPage::downloadDialogFinished(int result)
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 
@@ -169,6 +169,8 @@ void DataPackPage::updateDataPacks()
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 
@@ -236,6 +238,8 @@ void DataPackPage::changeDataPackVersion()
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 

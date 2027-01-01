@@ -33,6 +33,10 @@ void ThemeManager::setTitlebarColorOnMac(WId windowId, const QColor& color)
     if ((window.styleMask & NSWindowStyleMaskTitled) == 0) {
         return;
     }
+    // These take care of it themselves, see MacWindow
+    if ((window.styleMask & NSWindowStyleMaskFullSizeContentView) != 0) {
+        return;
+    }
     window.titlebarAppearsTransparent = YES;
     window.backgroundColor = [NSColor colorWithRed:color.redF() green:color.greenF() blue:color.blueF() alpha:color.alphaF()];
 

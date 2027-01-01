@@ -63,6 +63,7 @@ class ModrinthCreationTask final : public InstanceTask {
     QString m_managedId, m_managedVersionId, m_managedName;
 
     std::vector<File> m_files;
+    bool m_manifestLoaded = false;
     Task::Ptr m_task;
 
     std::optional<BaseInstance*> m_oldInstance;

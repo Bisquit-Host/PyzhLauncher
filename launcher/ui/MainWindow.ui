@@ -6,8 +6,8 @@
    <rect>
     <x>0</x>
     <y>0</y>
-    <width>800</width>
-    <height>600</height>
+    <width>1100</width>
+    <height>720</height>
    </rect>
   </property>
   <widget class="QWidget" name="centralWidget">
@@ -28,98 +28,6 @@
      <number>0</number>
     </property>
    </layout>
-  </widget>
-  <widget class="QStatusBar" name="statusBar"/>
-  <widget class="QToolBar" name="mainToolBar">
-   <property name="windowTitle">
-    <string>Main Toolbar</string>
-   </property>
-   <property name="allowedAreas">
-    <set>Qt::ToolBarArea::BottomToolBarArea|Qt::ToolBarArea::TopToolBarArea</set>
-   </property>
-   <property name="toolButtonStyle">
-    <enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum>
-   </property>
-   <property name="floatable">
-    <bool>false</bool>
-   </property>
-   <attribute name="toolBarArea">
-    <enum>TopToolBarArea</enum>
-   </attribute>
-   <attribute name="toolBarBreak">
-    <bool>false</bool>
-   </attribute>
-   <addaction name="actionAddInstance"/>
-   <addaction name="separator"/>
-   <addaction name="actionFoldersButton"/>
-   <addaction name="actionSettings"/>
-   <addaction name="actionHelpButton"/>
-   <addaction name="actionCheckUpdate"/>
-   <addaction name="actionCAT"/>
-   <addaction name="actionAccountsButton"/>
-  </widget>
-  <widget class="QToolBar" name="newsToolBar">
-   <property name="windowTitle">
-    <string>News Toolbar</string>
-   </property>
-   <property name="allowedAreas">
-    <set>Qt::ToolBarArea::BottomToolBarArea|Qt::ToolBarArea::TopToolBarArea</set>
-   </property>
-   <property name="iconSize">
-    <size>
-     <width>16</width>
-     <height>16</height>
-    </size>
-   </property>
-   <property name="toolButtonStyle">
-    <enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum>
-   </property>
-   <property name="floatable">
-    <bool>false</bool>
-   </property>
-   <attribute name="toolBarArea">
-    <enum>BottomToolBarArea</enum>
-   </attribute>
-   <attribute name="toolBarBreak">
-    <bool>false</bool>
-   </attribute>
-   <addaction name="actionMoreNews"/>
-  </widget>
-  <widget class="WideBar" name="instanceToolBar">
-   <property name="windowTitle">
-    <string>Instance Toolbar</string>
-   </property>
-   <property name="iconSize">
-    <size>
-     <width>16</width>
-     <height>16</height>
-    </size>
-   </property>
-   <property name="toolButtonStyle">
-    <enum>Qt::ToolButtonStyle::ToolButtonTextBesideIcon</enum>
-   </property>
-   <property name="floatable">
-    <bool>false</bool>
-   </property>
-   <property name="useDefaultAction" stdset="0">
-    <bool>true</bool>
-   </property>
-   <attribute name="toolBarArea">
-    <enum>RightToolBarArea</enum>
-   </attribute>
-   <attribute name="toolBarBreak">
-    <bool>false</bool>
-   </attribute>
-   <addaction name="actionLaunchInstance"/>
-   <addaction name="actionKillInstance"/>
-   <addaction name="separator"/>
-   <addaction name="actionEditInstance"/>
-   <addaction name="actionChangeInstGroup"/>
-   <addaction name="actionViewSelectedInstFolder"/>
-   <addaction name="actionExportInstance"/>
-   <addaction name="actionCopyInstance"/>
-   <addaction name="actionDeleteInstance"/>
-   <addaction name="actionCreateInstanceShortcut"/>
   </widget>
   <widget class="QMenuBar" name="menuBar">
    <property name="geometry">
@@ -172,9 +80,8 @@
     <addaction name="actionChangeTheme"/>
     <addaction name="separator"/>
     <addaction name="actionCAT"/>
-    <addaction name="actionToggleStatusBar"/>
-    <addaction name="actionLockToolbars"/>
-    <addaction name="separator"/>
+    <addaction name="actionToggleSidebar"/>
+    <addaction name="actionToggleDetails"/>
    </widget>
    <widget class="QMenu" name="foldersMenu">
     <property name="title">
@@ -193,8 +100,6 @@
     <addaction name="actionViewSkinsFolder"/>
     <addaction name="actionViewJavaFolder"/>
     <addaction name="separator"/>
-    <addaction name="actionViewWidgetThemeFolder"/>
-    <addaction name="actionViewIconThemeFolder"/>
     <addaction name="actionViewCatPackFolder"/>
    </widget>
    <widget class="QMenu" name="accountsMenu">
@@ -255,20 +160,20 @@
     <string>It's a fluffy kitty :3</string>
    </property>
   </action>
-  <action name="actionToggleStatusBar">
+  <action name="actionToggleSidebar">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Status Bar</string>
+    <string>Show &amp;Sidebar</string>
    </property>
   </action>
-  <action name="actionLockToolbars">
+  <action name="actionToggleDetails">
    <property name="checkable">
     <bool>true</bool>
    </property>
    <property name="text">
-    <string>Lock Toolbars</string>
+    <string>Show Instance &amp;Details</string>
    </property>
   </action>
   <action name="actionUndoTrashInstance">
@@ -458,7 +363,7 @@
   </action>
   <action name="actionExportInstanceZip">
    <property name="icon">
-    <iconset theme="launcher"/>
+    <iconset theme="package-zip"/>
    </property>
    <property name="text">
     <string>Prism Launcher (zip)</string>
@@ -466,7 +371,7 @@
   </action>
   <action name="actionExportInstanceMrPack">
    <property name="icon">
-    <iconset theme="modrinth"/>
+    <iconset theme="brand-modrinth"/>
    </property>
    <property name="text">
     <string>Modrinth (mrpack)</string>
@@ -474,7 +379,7 @@
   </action>
   <action name="actionExportInstanceFlamePack">
    <property name="icon">
-    <iconset theme="flame"/>
+    <iconset theme="brand-flame"/>
    </property>
    <property name="text">
     <string>CurseForge (zip)</string>
@@ -689,36 +594,6 @@
     <string>Install a %1 symlink to /usr/local/bin</string>
    </property>
   </action>
-  <action name="actionFoldersButton">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>Folders</string>
-   </property>
-   <property name="toolTip">
-    <string>Open one of the folders shared between instances.</string>
-   </property>
-  </action>
-  <action name="actionHelpButton">
-   <property name="icon">
-    <iconset theme="help"/>
-   </property>
-   <property name="text">
-    <string>Help</string>
-   </property>
-   <property name="toolTip">
-    <string>Get help with %1 or Minecraft.</string>
-   </property>
-  </action>
-  <action name="actionAccountsButton">
-   <property name="icon">
-    <iconset theme="noaccount"/>
-   </property>
-   <property name="text">
-    <string>Accounts</string>
-   </property>
-  </action>
   <action name="actionOpenWiki">
    <property name="icon">
     <iconset theme="help"/>
@@ -728,28 +603,6 @@
    </property>
    <property name="toolTip">
     <string>Open the %1 wiki</string>
-   </property>
-  </action>
-  <action name="actionViewWidgetThemeFolder">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>&amp;Widget Themes</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the widget themes folder in a file browser.</string>
-   </property>
-  </action>
-  <action name="actionViewIconThemeFolder">
-   <property name="icon">
-    <iconset theme="viewfolder"/>
-   </property>
-   <property name="text">
-    <string>I&amp;con Themes</string>
-   </property>
-   <property name="toolTip">
-    <string>Open the icon theme folder in a file browser.</string>
    </property>
   </action>
   <action name="actionViewCatPackFolder">
@@ -856,13 +709,6 @@
    </property>
   </action>
  </widget>
- <customwidgets>
-  <customwidget>
-   <class>WideBar</class>
-   <extends>QToolBar</extends>
-   <header>ui/widgets/WideBar.h</header>
-  </customwidget>
- </customwidgets>
  <resources/>
  <connections/>
 </ui>

@@ -289,14 +289,25 @@ void LaunchTask::onLogLine(QString line, MessageLevel level)
     getLogModel()->append(level, line);
 }
 
+void LaunchTask::finishLogs()
+{
+    for (auto* parser : { &m_stdoutParser, &m_stderrParser }) {
+        if (const auto text = parser->takePartial(); !text.trimmed().isEmpty()) {
+            getLogModel()->append(MessageLevel::Unknown, censorPrivateInfo(text));
+        }
+    }
+}
+
 void LaunchTask::emitSucceeded()
 {
+    finishLogs();
     m_instance->setRunning(false);
     Task::emitSucceeded();
 }
 
 void LaunchTask::emitFailed(QString reason)
 {
+    finishLogs();
     m_instance->setRunning(false);
     m_instance->setCrashed(true);
     Task::emitFailed(reason);

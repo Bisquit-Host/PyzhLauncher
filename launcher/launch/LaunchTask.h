@@ -116,6 +116,8 @@ class LaunchTask : public Task {
 
    protected:
     bool parseXmlLogs(const QString& line, MessageLevel level);
+    /// Adds what's left of an event that has never been completed
+    void finishLogs();
 
    protected: /* data */
     MinecraftInstance* m_instance;

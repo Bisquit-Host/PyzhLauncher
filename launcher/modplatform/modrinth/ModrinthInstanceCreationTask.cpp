@@ -68,6 +68,8 @@ void ModrinthCreationTask::executeTask()
     if (!parseManifest(indexPath, m_files, true, false)) {
         return;
     }
+    // If it's the same version, it's probably about repairing something
+    const bool reinstall = !m_managedVersionId.isEmpty() && m_managedVersionId == inst->getManagedPackVersionID();
 
     auto versionName = inst->getManagedPackVersionName();
     m_rootPath = QFileInfo(inst->gameRoot()).fileName();
@@ -97,6 +99,7 @@ void ModrinthCreationTask::executeTask()
         parseManifest(oldIndexPath, oldFiles, false, false);
 
         // Let's remove all duplicated, identical resources!
+        const auto allFiles = m_files;
         for (auto filesIterator = m_files.begin(); filesIterator != m_files.end();) {
             const auto& file = *filesIterator;
             bool erased = false;
@@ -118,6 +121,12 @@ void ModrinthCreationTask::executeTask()
             if (!erased) {
                 ++filesIterator;
             }
+        }
+
+        // There may be nothing left to download, which is different from not knowing what to download
+        m_manifestLoaded = true;
+        if (m_files.empty() && reinstall) {
+            m_files = allFiles;
         }
 
         QDir oldMinecraftDir(inst->gameRoot());
@@ -170,7 +179,7 @@ void ModrinthCreationTask::createInstance()
     QString parentFolder(FS::PathCombine(m_stagingPath, "mrpack"));
 
     QString indexPath = FS::PathCombine(m_stagingPath, "modrinth.index.json");
-    if (m_files.empty() && !parseManifest(indexPath, m_files, true, true)) {
+    if (m_files.empty() && !m_manifestLoaded && !parseManifest(indexPath, m_files, true, true)) {
         return;
     }
 
@@ -200,7 +209,7 @@ void ModrinthCreationTask::createInstance()
         Override::createOverrides("client-overrides", parentFolder, clientOverridePath);
 
         // Apply the overrides
-        if (!FS::overrideFolder(mcPath, clientOverridePath)) {
+        if (!FS::moveIntoFolder(mcPath, clientOverridePath)) {
             emitFailed(tr("Could not rename the client overrides folder:\n") + "client overrides");
             return;
         }
@@ -546,30 +555,6 @@ void ModrinthCreationTask::finishInstall()
         setManagedPack(*m_oldInstance);
     }
 
-    if (shouldOverride()) {
-        bool deleteFailed = false;
-
-        setAbortable(false);
-        setStatus(tr("Removing old conflicting files..."));
-        qDebug() << "Removing old files";
-
-        for (const QString& path : m_filesToRemove) {
-            if (!QFile::exists(path)) {
-                continue;
-            }
-
-            qDebug() << "Removing" << path;
-
-            if (!QFile::remove(path)) {
-                qCritical() << "Could not remove" << path;
-                deleteFailed = true;
-            }
-        }
-
-        if (deleteFailed) {
-            emitFailed(tr("Failed to remove old conflicting files."));
-            return;
-        }
-    }
+    // The old files are removed once the new ones are in place, see InstanceList::commitStagedInstance()
     downloadFiles(m_newInstance.get());
 }

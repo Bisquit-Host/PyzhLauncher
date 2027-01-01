@@ -30,7 +30,8 @@ bool FlameCheckUpdate::abort()
 }
 
 /* Check for update:
- * - Get latest version available
+ * - Get the latest files of all projects for this version of the game, which takes two requests for many of them at once
+ * - Get the complete list of files for the projects where that doesn't say anything
  * - Compare hash of the latest version with the current hash
  * - If equal, no updates, else, there's updates, so add to the list
  * */
@@ -38,13 +39,117 @@ void FlameCheckUpdate::executeTask()
 {
     setStatus(tr("Preparing resources for CurseForge..."));
 
-    auto* netJob = new NetJob("Get latest versions", APPLICATION->network());
-    connect(netJob, &Task::finished, this, &FlameCheckUpdate::collectBlockedMods);
-
-    connect(netJob, &Task::progress, this, &FlameCheckUpdate::setProgress);
-    connect(netJob, &Task::stepProgress, this, &FlameCheckUpdate::propagateStepProgress);
-    connect(netJob, &Task::details, this, &FlameCheckUpdate::setDetails);
+    m_unknown = m_resources;
+    QStringList projectIds;
     for (auto* resource : m_resources) {
+        projectIds.append(resource->metadata()->projectId.toString());
+    }
+    projectIds.removeDuplicates();
+    if (m_gameVersions.empty() || projectIds.size() < 2) {
+        checkOneByOne();
+        return;
+    }
+
+    for (qsizetype i = 0; i < projectIds.size(); i += s_batchSize) {
+        auto [task, response] = FlameAPI::get().getProjects(projectIds.mid(i, s_batchSize));
+        connect(task.get(), &Task::succeeded, this, [this, response] { findLatestFiles(*response); });
+        m_batches.append(task);
+    }
+    runBatches(&FlameCheckUpdate::getLatestFiles);
+}
+
+void FlameCheckUpdate::runBatches(void (FlameCheckUpdate::*next)())
+{
+    auto batches = makeShared<ConcurrentTask>("CurseForge batches", 4);
+    for (const auto& batch : std::exchange(m_batches, {})) {
+        if (auto* job = qobject_cast<NetJob*>(batch.get())) {
+            job->setAskRetry(false);  // the other way still works
+        }
+        batches->addTask(batch);
+    }
+    connect(batches.get(), &Task::progress, this, &FlameCheckUpdate::setProgress);
+    connect(batches.get(), &Task::stepProgress, this, &FlameCheckUpdate::propagateStepProgress);
+    connect(batches.get(), &Task::finished, this, [this, next] {
+        if (isRunning()) {
+            (this->*next)();
+        }
+    });
+    m_task = batches;
+    m_task->start();
+}
+
+void FlameCheckUpdate::findLatestFiles(const QByteArray& response)
+{
+    const auto gameVersion = m_gameVersions.front().toString();
+    const auto projects = Json::requireObject(response).and_then([](const auto& v) { return Json::requireArray(v, "data"); });
+    if (!projects) {
+        qWarning() << "Error while parsing JSON response from Flame projects task:" << projects.error();
+        return;
+    }
+    for (const auto& project : projects.value()) {
+        // the latest one for every combination of game version, loader and release type
+        const auto indexes = project.toObject().value("latestFilesIndexes").toArray();
+        for (const auto& index : indexes) {
+            if (index.toObject().value("gameVersion").toString() == gameVersion) {
+                m_latestFiles.append(QString::number(index.toObject().value("fileId").toInteger()));
+            }
+        }
+    }
+}
+
+void FlameCheckUpdate::getLatestFiles()
+{
+    m_latestFiles.removeDuplicates();
+    if (m_latestFiles.isEmpty()) {
+        checkOneByOne();
+        return;
+    }
+    for (qsizetype i = 0; i < m_latestFiles.size(); i += s_batchSize) {
+        auto [task, response] = FlameAPI::getFiles(m_latestFiles.mid(i, s_batchSize));
+        connect(task.get(), &Task::succeeded, this, [this, response] {
+            const auto files = Json::requireObject(*response).and_then([](const auto& v) { return Json::requireArray(v, "data"); });
+            if (!files) {
+                qWarning() << "Error while parsing JSON response from Flame files task:" << files.error();
+                return;
+            }
+            for (const auto& file : files.value()) {
+                m_filesByProject[QString::number(file.toObject().value("modId").toInteger())].append(file);
+            }
+        });
+        m_batches.append(task);
+    }
+    m_requestedFiles = m_latestFiles.size();
+    runBatches(&FlameCheckUpdate::checkLatestFiles);
+}
+
+void FlameCheckUpdate::checkLatestFiles()
+{
+    qsizetype received = 0;
+    for (const auto& files : std::as_const(m_filesByProject)) {
+        received += files.size();
+    }
+    if (received == m_requestedFiles) {  // it could be about older ones otherwise
+        m_unknown.removeIf([this](Resource* resource) {
+            const auto files = m_filesByProject.constFind(resource->metadata()->projectId.toString());
+            if (files == m_filesByProject.constEnd()) {
+                return false;
+            }
+            checkFiles(resource, *files);
+            return true;
+        });
+    }
+    checkOneByOne();
+}
+
+void FlameCheckUpdate::checkOneByOne()
+{
+    auto netJob = makeShared<NetJob>("Get latest versions", APPLICATION->network());
+    connect(netJob.get(), &Task::finished, this, &FlameCheckUpdate::collectBlockedMods);
+
+    connect(netJob.get(), &Task::progress, this, &FlameCheckUpdate::setProgress);
+    connect(netJob.get(), &Task::stepProgress, this, &FlameCheckUpdate::propagateStepProgress);
+    connect(netJob.get(), &Task::details, this, &FlameCheckUpdate::setDetails);
+    for (auto* resource : std::as_const(m_unknown)) {
         auto project = std::make_shared<ModPlatform::IndexedPack>();
         project->addonId = resource->metadata()->projectId.toString();
         auto versionsUrlOptional = FlameAPI::get().getVersionsURL({ .pack = project, .mcVersions = m_gameVersions });
@@ -54,28 +159,36 @@ void FlameCheckUpdate::executeTask()
 
         auto [task, response] = Net::ApiRequest::makeByteArray(versionsUrlOptional.value());
 
-        connect(task.get(), &Task::succeeded, this, [this, resource, response] { getLatestVersionCallback(resource, response); });
+        connect(task.get(), &Task::succeeded, this, [this, resource, response] {
+            const auto files = Json::requireObject(*response).and_then([](const auto& v) { return Json::requireArray(v, "data"); });
+            if (!files) {
+                qWarning() << "Error while parsing JSON response from latest mod version:" << files.error();
+                qWarning() << *response;
+                return;
+            }
+            checkFiles(resource, files.value());
+        });
         netJob->addNetAction(task);
     }
-    m_task.reset(netJob);
+    if (netJob->size() == 0) {
+        netJob->disconnect(this);
+        collectBlockedMods();
+        return;
+    }
+    m_task = netJob;
     m_task->start();
 }
 
-void FlameCheckUpdate::getLatestVersionCallback(Resource* resource, QByteArray* response)
+void FlameCheckUpdate::checkFiles(Resource* resource, const QJsonArray& files)
 {
+    // Fake pack with the necessary info to pass to the download task :)
     auto pack = std::make_shared<ModPlatform::IndexedPack>();
-    auto parse = [&pack, &resource, &response] -> Result<> {
-        TRY_INTO(const auto& doc, Json::requireObject(*response).and_then([](const auto& v) { return Json::requireArray(v, "data"); }))
-        // Fake pack with the necessary info to pass to the download task :)
-        pack->name = resource->name();
-        pack->slug = resource->metadata()->slug;
-        pack->addonId = resource->metadata()->projectId;
-        pack->provider = ModPlatform::ResourceProvider::FLAME;
-        return FlameMod::loadIndexedPackVersions(*pack.get(), doc);
-    };
-    if (auto res = parse(); !res) {
+    pack->name = resource->name();
+    pack->slug = resource->metadata()->slug;
+    pack->addonId = resource->metadata()->projectId;
+    pack->provider = ModPlatform::ResourceProvider::FLAME;
+    if (auto res = FlameMod::loadIndexedPackVersions(*pack, files); !res) {
         qWarning() << "Error while parsing JSON response from latest mod version:" << res.error();
-        qWarning() << *response;
         return;
     }
 
@@ -116,7 +229,7 @@ void FlameCheckUpdate::getLatestVersionCallback(Resource* resource, QByteArray* 
 
         auto downloadTask = makeShared<ResourceDownloadTask>(pack, latestVer.value(), m_resourceModel, true, "update");
         m_updates.emplace_back(pack->name, resource->metadata()->hash, oldVersion, latestVer->version, latestVer->versionType,
-                               FlameAPI::getModFileChangelog(latestVer->addonId.toInt(), latestVer->fileId.toInt()),
+                               QString(),  // loaded when it's looked at
                                ModPlatform::ResourceProvider::FLAME, downloadTask, resource->enabled());
     }
     m_deps.append(std::make_shared<GetModDependenciesTask::PackDependency>(pack, latestVer.value()));

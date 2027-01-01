@@ -35,7 +35,6 @@
  */
 
 #include "AtlPage.h"
-#include "ui/widgets/ProjectItem.h"
 #include "ui_AtlPage.h"
 
 #include "BuildConfig.h"
@@ -44,6 +43,7 @@
 #include "AtlUserInteractionSupportImpl.h"
 #include "modplatform/atlauncher/ATLPackInstallTask.h"
 #include "ui/dialogs/NewInstanceDialog.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 #include <QMessageBox>
 
@@ -73,7 +73,14 @@ AtlPage::AtlPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(parent), 
     connect(ui->packView->selectionModel(), &QItemSelectionModel::currentChanged, this, &AtlPage::onSelectionChanged);
     connect(ui->versionSelectionBox, &QComboBox::currentTextChanged, this, &AtlPage::onVersionSelectionChanged);
 
-    ui->packView->setItemDelegate(new ProjectItemDelegate(this));
+    ui->packDescription->setMetaEntry("ATLauncherPacks");
+    m_browser = new PackBrowser(this, { .search = ui->searchEdit,
+                                        .actions = { ui->sortByBox },
+                                        .views = { ui->packView },
+                                        .version = ui->versionSelectionBox,
+                                        .description = ui->packDescription,
+                                        .note = ui->label_2 });
+    connect(listModel, &Atl::ListModel::requestEnded, m_browser, [this] { m_browser->setSearching(false); });
 }
 
 AtlPage::~AtlPage()
@@ -94,6 +101,7 @@ void AtlPage::retranslate()
 void AtlPage::openedImpl()
 {
     if (!initialized) {
+        m_browser->setSearching(true);
         listModel->request();
         initialized = true;
     }
@@ -147,7 +155,8 @@ void AtlPage::onSelectionChanged(QModelIndex first, [[maybe_unused]] QModelIndex
     Q_ASSERT(raw.canConvert<ATLauncher::IndexedPack>());
     selected = raw.value<ATLauncher::IndexedPack>();
 
-    ui->packDescription->setHtml(StringUtils::htmlListPatch(selected.description.replace("\n", "<br>")));
+    m_browser->showProject({ .name = selected.name, .authors = {}, .links = {} },
+                           StringUtils::htmlListPatch(selected.description.replace("\n", "<br>")));
 
     for (const auto& version : selected.versions) {
         ui->versionSelectionBox->addItem(version.version);

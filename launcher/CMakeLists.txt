@@ -28,6 +28,8 @@ set(CORE_SOURCES
     archive/ArchiveReader.h
     archive/ArchiveWriter.cpp
     archive/ArchiveWriter.h
+    archive/ParallelZipWriter.cpp
+    archive/ParallelZipWriter.h
     archive/ExportToZipTask.cpp
     archive/ExportToZipTask.h
     archive/ExtractZipTask.cpp
@@ -817,6 +819,7 @@ SET(LAUNCHER_SOURCES
     ui/GuiUtil.h
     ui/GuiUtil.cpp
     ui/ToolTipFilter.h
+    ui/MessageBoxFilter.h
     ui/ToolTipFilter.cpp
     ui/MultiDecorationItemDelegate.h
     ui/MultiDecorationItemDelegate.cpp
@@ -837,29 +840,22 @@ SET(LAUNCHER_SOURCES
     ui/setupwizard/LanguageWizardPage.h
     ui/setupwizard/PasteWizardPage.cpp
     ui/setupwizard/PasteWizardPage.h
-    ui/setupwizard/ThemeWizardPage.h
     ui/setupwizard/AutoJavaWizardPage.cpp
     ui/setupwizard/AutoJavaWizardPage.h
     ui/setupwizard/LoginWizardPage.cpp
     ui/setupwizard/LoginWizardPage.h
 
     # GUI - themes
-    ui/themes/FusionTheme.cpp
-    ui/themes/FusionTheme.h
-    ui/themes/BrightTheme.cpp
-    ui/themes/BrightTheme.h
-    ui/themes/CustomTheme.cpp
-    ui/themes/CustomTheme.h
-    ui/themes/DarkTheme.cpp
-    ui/themes/DarkTheme.h
-    ui/themes/ITheme.cpp
-    ui/themes/ITheme.h
+    ui/themes/PyzhStyle.cpp
+    ui/themes/PyzhStyle.h
+    ui/themes/PyzhTheme.cpp
+    ui/themes/PyzhTheme.h
+    ui/themes/TextCache.cpp
+    ui/themes/TextCache.h
+    ui/themes/UiKit.cpp
+    ui/themes/UiKit.h
     ui/themes/HintOverrideProxyStyle.cpp
     ui/themes/HintOverrideProxyStyle.h
-    ui/themes/SystemTheme.cpp
-    ui/themes/SystemTheme.h
-    ui/themes/IconTheme.cpp
-    ui/themes/IconTheme.h
     ui/themes/ThemeManager.cpp
     ui/themes/ThemeManager.h
     ui/themes/CatPack.cpp
@@ -883,6 +879,7 @@ SET(LAUNCHER_SOURCES
     ui/pages/BasePage.h
     ui/pages/BasePageContainer.h
     ui/pages/BasePageProvider.h
+    ui/pages/LazyPage.h
 
     # GUI - instance pages
     ui/pages/instance/ExternalResourcesPage.cpp
@@ -969,6 +966,8 @@ SET(LAUNCHER_SOURCES
     ui/pages/modplatform/DataPackModel.cpp
 
     ui/pages/modplatform/ModpackProviderBasePage.h
+    ui/pages/modplatform/PackBrowser.cpp
+    ui/pages/modplatform/PackBrowser.h
 
     ui/pages/modplatform/atlauncher/AtlFilterModel.cpp
     ui/pages/modplatform/atlauncher/AtlFilterModel.h
@@ -1059,8 +1058,6 @@ SET(LAUNCHER_SOURCES
     ui/dialogs/NewInstanceDialog.h
     ui/dialogs/NewsDialog.cpp
     ui/dialogs/NewsDialog.h
-    ui/pagedialog/PageDialog.cpp
-    ui/pagedialog/PageDialog.h
     ui/dialogs/ProgressDialog.cpp
     ui/dialogs/ProgressDialog.h
     ui/dialogs/ReviewMessageBox.cpp
@@ -1124,6 +1121,10 @@ SET(LAUNCHER_SOURCES
     ui/widgets/VariableSizedImageObject.cpp
     ui/widgets/ProjectItem.h
     ui/widgets/ProjectItem.cpp
+    ui/widgets/ScrollBarFader.h
+    ui/widgets/ScrollBarFader.cpp
+    ui/widgets/ProjectHeader.h
+    ui/widgets/ProjectHeader.cpp
     ui/widgets/SubTaskProgressBar.h
     ui/widgets/SubTaskProgressBar.cpp
     ui/widgets/VersionListView.cpp
@@ -1133,6 +1134,27 @@ SET(LAUNCHER_SOURCES
     ui/widgets/ProgressWidget.h
     ui/widgets/ProgressWidget.cpp
     ui/widgets/WideBar.h
+    ui/widgets/FlatButton.cpp
+    ui/widgets/FlatButton.h
+    ui/widgets/AppBar.cpp
+    ui/widgets/AppBar.h
+    ui/widgets/SidebarPane.cpp
+    ui/widgets/SidebarPane.h
+    ui/widgets/EmptyHint.h
+    ui/widgets/SettingsForm.cpp
+    ui/widgets/SettingsForm.h
+    ui/MacWindow.cpp
+    ui/MacWindow.h
+    ui/StandardMenus.cpp
+    ui/StandardMenus.h
+    ui/SettingsWindow.cpp
+    ui/SettingsWindow.h
+    ui/PixelScrollFilter.cpp
+    ui/PixelScrollFilter.h
+    ui/widgets/LibrarySidebar.cpp
+    ui/widgets/LibrarySidebar.h
+    ui/widgets/InstanceDetailsPanel.cpp
+    ui/widgets/InstanceDetailsPanel.h
     ui/widgets/WideBar.cpp
     ui/widgets/AppearanceWidget.h
     ui/widgets/AppearanceWidget.cpp
@@ -1153,13 +1175,16 @@ SET(LAUNCHER_SOURCES
     ui/instanceview/InstanceView.h
     ui/instanceview/InstanceDelegate.cpp
     ui/instanceview/InstanceDelegate.h
-    ui/instanceview/VisualGroup.cpp
+    ui/instanceview/InstanceCardDelegate.cpp
+    ui/instanceview/InstanceCardDelegate.h
     ui/instanceview/VisualGroup.h
 )
 
 if (APPLE)
     set(LAUNCHER_SOURCES
         ${LAUNCHER_SOURCES}
+        ui/MacWindow.mm
+        HardwareInfo_mac.mm
         ui/themes/ThemeManager.mm
     )
 endif()
@@ -1193,14 +1218,7 @@ endif()
 qt_add_resources(LAUNCHER_RESOURCES
     resources/backgrounds/backgrounds.qrc
     resources/multimc/multimc.qrc
-    resources/pe_dark/pe_dark.qrc
-    resources/pe_light/pe_light.qrc
-    resources/pe_colored/pe_colored.qrc
-    resources/pe_blue/pe_blue.qrc
-    resources/breeze_dark/breeze_dark.qrc
-    resources/breeze_light/breeze_light.qrc
-    resources/flat/flat.qrc
-    resources/flat_white/flat_white.qrc
+    resources/pyzh/pyzh.qrc
     resources/documents/documents.qrc
     resources/shaders/shaders.qrc
     "${CMAKE_CURRENT_BINARY_DIR}/../${Launcher_Branding_LogoQRC}"
@@ -1329,6 +1347,7 @@ if(APPLE)
 
     target_link_libraries(Launcher_logic
         "-framework AppKit"
+        "-framework Metal"
         "-framework Carbon"
         "-framework Foundation"
         "-framework ApplicationServices"

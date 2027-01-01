@@ -49,47 +49,46 @@ bool checkDependencies(const std::shared_ptr<GetModDependenciesTask::PackDepende
            (loaders.isEmpty() || sel->version.loaders.isEmpty() || loaders.intersects(sel->version.loaders));
 }
 
-// super lax compare (but not fuzzy)
+// for a super lax comparison (but not fuzzy)
 // convert to lowercase
 // convert all speratores to whitespace
 // simplify sequence of internal whitespace to a single space
 // efectivly compare two strings ignoring all separators and case
-bool laxCompare(const QString& fsfilename, const QString& metadataFilename, bool excludeDigits = false)
+QString normalized(const QString& filename, bool excludeDigits = false)
 {
-    // allowed character seperators
-    QList<QChar> allowedSeperators = { '-', '+', '.', '_' };
-    if (excludeDigits) {
-        allowedSeperators.append({ '0', '1', '2', '3', '4', '5', '6', '7', '8', '9' });
+    QString name = filename.toLower();
+    for (auto& c : name) {
+        const bool separator = c == '-' || c == '+' || c == '.' || c == '_';
+        if (separator || (excludeDigits && c >= '0' && c <= '9')) {
+            c = ' ';
+        }
     }
+    return name.simplified();
+}
 
-    // copy in lowercase
-    auto fsName = fsfilename.toLower();
-    auto metaName = metadataFilename.toLower();
-
-    // replace all potential allowed seperatores with whitespace
-    for (auto sep : allowedSeperators) {
-        fsName = fsName.replace(sep, ' ');
-        metaName = metaName.replace(sep, ' ');
+/// Modrinth has dependencies that are only about a version, without saying which project that's from
+QString requirementKey(ModPlatform::ResourceProvider provider, const QString& projectId, const QString& versionId)
+{
+    if (provider == ModPlatform::ResourceProvider::MODRINTH && projectId.isEmpty()) {
+        return "version " + versionId;
     }
-
-    // remove extraneous whitespace
-    fsName = fsName.simplified();
-    metaName = metaName.simplified();
-
-    return fsName.compare(metaName) == 0;
-};
+    return QString("%1 project %2").arg(static_cast<int>(provider)).arg(projectId);
+}
 }  // namespace
 
 GetModDependenciesTask::GetModDependenciesTask(MinecraftInstance* instance,
                                                ModFolderModel* folder,
                                                QList<std::shared_ptr<PackDependency>> selected)
-    : SequentialTask(tr("Get dependencies"))
+    : ConcurrentTask(tr("Get dependencies"), 6)
     , m_selected(std::move(selected))
     , m_version(mcVersion(instance))
     , m_loaderType(instance->getPackProfile()->getSupportedModLoaders())
 {
     for (auto* mod : folder->allMods()) {
-        m_modsFileNames << mod->fileinfo().fileName();
+        if (const auto name = mod->fileinfo().fileName(); !name.isEmpty()) {
+            m_modsFileNames.insert(normalized(name));
+            m_modsLooseFileNames.insert(normalized(name, true));
+        }
         if (auto meta = mod->metadata(); meta) {
             m_mods.append(meta);
         }
@@ -289,52 +288,62 @@ void GetModDependenciesTask::removePack(const QVariant& addonId)
 
 auto GetModDependenciesTask::getExtraInfo() -> QHash<QString, PackDependencyExtraInfo>
 {
-    QHash<QString, PackDependencyExtraInfo> rby;
-    auto fullList = m_selected + m_packDependencies;
-    for (auto& mod : fullList) {
-        auto addonId = mod->pack->addonId;
-        auto provider = mod->pack->provider;
-        auto version = mod->version.fileId;
-        auto reqNames = QStringList();
-        auto reqIds = QStringList();
-        for (auto& smod : fullList) {
-            if (provider != smod->pack->provider) {
-                continue;
-            }
-            auto deps = smod->version.dependencies;
-            auto isRequiredByOther = [addonId, provider, version](const ModPlatform::Dependency& d) {
-                return d.type == ModPlatform::DependencyType::REQUIRED &&
-                       (provider == ModPlatform::ResourceProvider::MODRINTH && d.addonId.toString().isEmpty() ? version == d.version
-                                                                                                              : d.addonId == addonId);
-            };
-            if (std::ranges::any_of(deps, isRequiredByOther)) {
-                reqNames.append(smod->pack->name);
-                reqIds.append(smod->version.fileId.toString());
+    const auto fullList = m_selected + m_packDependencies;
+
+    QHash<QString, QList<PackDependency*>> requiredBy;
+    for (const auto& mod : fullList) {
+        QSet<QString> keys;
+        for (const auto& dependency : std::as_const(mod->version.dependencies)) {
+            if (dependency.type == ModPlatform::DependencyType::REQUIRED) {
+                keys.insert(requirementKey(mod->pack->provider, dependency.addonId.toString(), dependency.version));
             }
         }
-        rby[addonId.toString()] = { .maybeInstalled = maybeInstalled(mod), .requiredByNames = reqNames, .requiredByIds = reqIds };
+        for (const auto& key : std::as_const(keys)) {
+            requiredBy[key].append(mod.get());
+        }
+    }
+
+    QHash<QString, PackDependencyExtraInfo> rby;
+    for (const auto& mod : fullList) {
+        const auto provider = mod->pack->provider;
+        const auto addonId = mod->pack->addonId.toString();
+        auto others = requiredBy.value(requirementKey(provider, addonId, {}));
+        if (provider == ModPlatform::ResourceProvider::MODRINTH && !addonId.isEmpty()) {
+            for (auto* other : requiredBy.value(requirementKey(provider, {}, mod->version.fileId.toString()))) {
+                if (!others.contains(other)) {
+                    others.append(other);
+                }
+            }
+        }
+        PackDependencyExtraInfo info{ .maybeInstalled = maybeInstalled(mod), .requiredByNames = {}, .requiredByIds = {} };
+        for (const auto* other : std::as_const(others)) {
+            info.requiredByNames.append(other->pack->name);
+            info.requiredByIds.append(other->version.fileId.toString());
+        }
+        rby[addonId] = info;
     }
     return rby;
 }
 
 bool GetModDependenciesTask::isLocalyInstalled(const std::shared_ptr<PackDependency>& pDep)
 {
-    auto isAlreadySelected = [pDep](const std::shared_ptr<PackDependency>& i) {
-        return !i->version.fileName.isEmpty() && laxCompare(i->version.fileName, pDep->version.fileName);
+    if (pDep->version.fileName.isEmpty()) {
+        return true;
+    }
+    const auto name = normalized(pDep->version.fileName);
+    auto isAlreadySelected = [&name](const std::shared_ptr<PackDependency>& i) {
+        return !i->version.fileName.isEmpty() && normalized(i->version.fileName) == name;
     };
-    auto isExistingFile = [pDep](const QString& i) { return !i.isEmpty() && laxCompare(i, pDep->version.fileName); };
-    auto isKnownFile = [pDep](const std::shared_ptr<PackDependency>& i) {
-        return pDep->pack->addonId != i->pack->addonId && !i->version.fileName.isEmpty() &&
-               laxCompare(pDep->version.fileName, i->version.fileName);
+    auto isKnownFile = [&pDep, &isAlreadySelected](const std::shared_ptr<PackDependency>& i) {
+        return pDep->pack->addonId != i->pack->addonId && isAlreadySelected(i);
     };
 
-    return pDep->version.fileName.isEmpty() || std::ranges::any_of(m_selected, isAlreadySelected) ||  // check the selected versions
-           std::ranges::any_of(m_modsFileNames, isExistingFile) ||                                    // check the existing mods
-           std::ranges::any_of(m_packDependencies, isKnownFile);                                      // check loaded dependencies
+    return std::ranges::any_of(m_selected, isAlreadySelected) ||  // check the selected versions
+           m_modsFileNames.contains(name) ||                      // check the existing mods
+           std::ranges::any_of(m_packDependencies, isKnownFile);  // check loaded dependencies
 }
 
 bool GetModDependenciesTask::maybeInstalled(const std::shared_ptr<PackDependency>& pDep)
 {
-    auto isExistingFileLoose = [pDep](const QString& i) { return !i.isEmpty() && laxCompare(i, pDep->version.fileName, true); };
-    return std::ranges::any_of(m_modsFileNames, isExistingFileLoose);  // check the existing mods
+    return m_modsLooseFileNames.contains(normalized(pDep->version.fileName, true));  // check the existing mods
 }

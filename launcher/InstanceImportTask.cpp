@@ -57,6 +57,7 @@
 
 #include <QDirListing>
 #include <QFileInfo>
+#include <QFutureWatcher>
 #include <QtConcurrentRun>
 #include <memory>
 #include <utility>
@@ -216,25 +217,36 @@ void InstanceImportTask::extractFinished()
     setAbortable(false);
 
     qDebug() << "Fixing permissions for extracted pack files...";
-    for (const auto& file : QDirListing(m_stagingPath, QDirListing::IteratorFlag::ResolveSymlinks | QDirListing::IteratorFlag::Recursive)) {
-        auto permissions = QFile::permissions(file.absoluteFilePath());
-        auto origPermissions = permissions;
-        if (file.isDir()) {
-            // Folder +rwx for current user
-            permissions |= QFileDevice::Permission::ReadUser | QFileDevice::Permission::WriteUser | QFileDevice::Permission::ExeUser;
-        } else {
-            // File +rw for current user
-            permissions |= QFileDevice::Permission::ReadUser | QFileDevice::Permission::WriteUser;
+    auto* watcher = new QFutureWatcher<QStringList>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher] {
+        watcher->deleteLater();
+        for (const auto& path : watcher->result()) {
+            logWarning(tr("Could not fix permissions for %1").arg(path));
         }
-        if (origPermissions != permissions) {
-            if (!QFile::setPermissions(file.absoluteFilePath(), permissions)) {
-                logWarning(tr("Could not fix permissions for %1").arg(file.absoluteFilePath()));
+        processExtractedPack();
+    });
+    watcher->setFuture(QtConcurrent::run([path = m_stagingPath] {
+        QStringList failed;
+        for (const auto& file : QDirListing(path, QDirListing::IteratorFlag::ResolveSymlinks | QDirListing::IteratorFlag::Recursive)) {
+            auto permissions = QFile::permissions(file.absoluteFilePath());
+            auto origPermissions = permissions;
+            if (file.isDir()) {
+                // Folder +rwx for current user
+                permissions |= QFileDevice::Permission::ReadUser | QFileDevice::Permission::WriteUser | QFileDevice::Permission::ExeUser;
             } else {
-                qDebug() << "Fixed" << file.absoluteFilePath();
+                // File +rw for current user
+                permissions |= QFileDevice::Permission::ReadUser | QFileDevice::Permission::WriteUser;
+            }
+            if (origPermissions != permissions && !QFile::setPermissions(file.absoluteFilePath(), permissions)) {
+                failed.append(file.absoluteFilePath());
             }
         }
-    }
+        return failed;
+    }));
+}
 
+void InstanceImportTask::processExtractedPack()
+{
     switch (m_modpackType) {
         case ModpackType::MultiMC:
             processMultiMC();
@@ -320,7 +332,7 @@ void InstanceImportTask::processFlame()
     auto weak = instCreationTask.toWeakRef();
     connect(instCreationTask.get(), &Task::succeeded, this, [this, weak] {
         if (auto sp = weak.lock()) {
-            setOverride(sp->shouldOverride(), sp->originalInstanceID());
+            overrideLike(*sp);
         }
         emitSucceeded();
     });
@@ -426,7 +438,7 @@ void InstanceImportTask::processModrinth()
     auto weak = instCreationTask.toWeakRef();
     connect(instCreationTask.get(), &Task::succeeded, this, [this, weak] {
         if (auto sp = weak.lock()) {
-            setOverride(sp->shouldOverride(), sp->originalInstanceID());
+            overrideLike(*sp);
         }
         emitSucceeded();
     });

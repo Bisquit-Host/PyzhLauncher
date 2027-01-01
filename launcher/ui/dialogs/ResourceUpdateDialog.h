@@ -25,13 +25,17 @@ class ResourceUpdateDialog final : public ReviewMessageBox {
 
     void checkCandidates();
 
-    void appendResource(const CheckUpdateTask::Update& info, QStringList requiredBy = {});
+    void appendResource(const CheckUpdateTask::Update& info, const QStringList& requiredBy = {});
 
     QList<ResourceDownloadTask::Ptr> getTasks() const;
     auto indexDir() const -> QDir { return m_resourceModel->indexDir(); }
 
     auto noUpdates() const -> bool { return m_noUpdates; };
     auto aborted() const -> bool { return m_aborted; };
+
+   protected:
+    QString headline(int count) const override;
+    QString acceptText(int checked) const override;
 
    private:
     auto ensureMetadata() -> bool;
@@ -54,11 +58,11 @@ class ResourceUpdateDialog final : public ReviewMessageBox {
     QList<Resource*> m_modrinthToUpdate;
     QList<Resource*> m_flameToUpdate;
 
-    ConcurrentTask::Ptr m_secondTryMetadata;
+    QMap<ModPlatform::ResourceProvider, QList<Resource*>> m_retryMetadata;  ///< by the provider to try next
     QList<std::tuple<Resource*, QString>> m_failedMetadata;
     QList<std::tuple<Resource*, QString, QUrl>> m_failedCheckUpdate;
 
-    QHash<QString, ResourceDownloadTask::Ptr> m_tasks;
+    QHash<int, ResourceDownloadTask::Ptr> m_tasks;  ///< by item
     MinecraftInstance* m_instance;
 
     bool m_noUpdates = false;

@@ -36,11 +36,6 @@
          <verstretch>0</verstretch>
         </sizepolicy>
        </property>
-       <property name="font">
-        <font>
-         <pointsize>8</pointsize>
-        </font>
-       </property>
        <property name="text">
         <string>Sub Task Status...</string>
        </property>
@@ -60,11 +55,6 @@
          <verstretch>0</verstretch>
         </sizepolicy>
        </property>
-       <property name="font">
-        <font>
-         <pointsize>8</pointsize>
-        </font>
-       </property>
        <property name="text">
         <string>Status Details</string>
        </property>
@@ -80,11 +70,6 @@
    </item>
    <item>
     <widget class="QProgressBar" name="progressBar">
-     <property name="font">
-      <font>
-       <pointsize>8</pointsize>
-      </font>
-     </property>
      <property name="value">
       <number>24</number>
      </property>

@@ -43,6 +43,9 @@
 #include <QMimeData>
 #include <QString>
 #include <QThreadPool>
+#include <algorithm>
+#include <functional>
+#include <atomic>
 #include <QUrl>
 #include <QUuid>
 #include <Qt>
@@ -100,9 +103,13 @@ bool WorldList::update()
         }
 
         World w(entry);
-        if (w.isValid()) {
-            newWorlds.append(w);
+        if (!w.isValid()) {
+            continue;
         }
+        // Keep showing what's known until it has been read again
+        const auto known = std::ranges::find_if(
+            m_worlds, [&entry](const World& world) { return world.container().absoluteFilePath() == entry.absoluteFilePath(); });
+        newWorlds.append(known != m_worlds.end() ? *known : w);
     }
     beginResetModel();
     m_worlds.swap(newWorlds);
@@ -433,7 +440,7 @@ bool WorldList::dropMimeData(const QMimeData* data,
 }
 namespace {
 
-int64_t calculateWorldSize(const QFileInfo& file)
+int64_t calculateWorldSize(const QFileInfo& file, const std::atomic_bool& cancelled)
 {
     if (file.isFile() && file.suffix() == "zip") {
         return file.size();
@@ -443,6 +450,9 @@ int64_t calculateWorldSize(const QFileInfo& file)
         for (const auto& entry :
              QDirListing(file.absoluteFilePath(), QDirListing::IteratorFlag::FilesOnly | QDirListing::IteratorFlag::ResolveSymlinks |
                                                       QDirListing::IteratorFlag::Recursive)) {
+            if (cancelled) {
+                break;
+            }
             total += entry.fileInfo().size();
         }
         return total;
@@ -451,26 +461,54 @@ int64_t calculateWorldSize(const QFileInfo& file)
 }
 }  // namespace
 
+WorldList::~WorldList()
+{
+    cancelLoading();
+}
+
+void WorldList::cancelLoading()
+{
+    *m_loadingCancelled = true;
+    m_loadingPool.clear();
+    m_loadingPool.waitForDone();
+}
+
 void WorldList::loadWorldsAsync()
 {
-    for (int i = 0; i < m_worlds.size(); ++i) {
-        auto file = m_worlds.at(i).container();
-        int row = i;
-        QThreadPool::globalInstance()->start([this, file, row]() mutable {
-            World w(file);
-            w.loadMetadata();
-            w.setSize(calculateWorldSize(file));
+    // what's still running is about a previous state of the folder
+    cancelLoading();
+    m_loadingCancelled = std::make_shared<std::atomic_bool>(false);
 
+    for (int i = 0; i < m_worlds.size(); ++i) {
+        const auto file = m_worlds.at(i).container();
+        const auto update = [this, row = i, file, cancelled = m_loadingCancelled](const std::function<void(World&)>& change) {
             QMetaObject::invokeMethod(
                 this,
-                [this, w, row, file]() {
-                    if (row < m_worlds.size() && m_worlds[row].container() == file) {
-                        m_worlds[row] = w;
-
+                [this, row, file, change, cancelled] {
+                    if (!*cancelled && row < m_worlds.size() && m_worlds[row].container() == file) {
+                        change(m_worlds[row]);
                         emit dataChanged(index(row, 0), index(row, columnCount(QModelIndex()) - 1));
                     }
                 },
                 Qt::QueuedConnection);
+        };
+        m_loadingPool.start(
+            [file, update] {
+                World w(file);
+                w.loadMetadata();
+                update([w](World& world) {
+                    const auto size = world.bytes();
+                    world = w;
+                    world.setSize(size);
+                });
+            },
+            1);
+        // Looking at every file of a world takes a lot longer than reading its name
+        m_loadingPool.start([file, update, cancelled = m_loadingCancelled] {
+            const auto size = calculateWorldSize(file, *cancelled);
+            if (!*cancelled) {
+                update([size](World& world) { world.setSize(size); });
+            }
         });
     }
 }

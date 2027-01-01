@@ -27,9 +27,13 @@ class InstancePageProvider : protected QObject, public BasePageProvider {
     virtual QList<BasePage*> getPages() override
     {
         QList<BasePage*> values;
-        values.append(new LogPage(inst));
         values.append(new VersionPage(inst));
         values.append(ManagedPackPage::createPage(inst));
+        values.append(
+            new LazyPage({ "settings", [] { return InstanceSettingsPage::tr("Settings"); }, "instance-settings", "Instance-settings" },
+                         [inst = inst] { return new InstanceSettingsPage(inst); }));
+        values.append(new NotesPage(inst));
+
         auto modsPage = new ModFolderPage(inst, inst->loaderModList());
         modsPage->setFilter("%1 (*.zip *.jar *.litemod *.nilmod)");
         values.append(modsPage);
@@ -39,11 +43,12 @@ class InstancePageProvider : protected QObject, public BasePageProvider {
         values.append(new GlobalDataPackPage(inst));
         values.append(new TexturePackPage(inst, inst->texturePackList()));
         values.append(new ShaderPackPage(inst, inst->shaderPackList()));
-        values.append(new NotesPage(inst));
+
         values.append(new WorldListPage(inst, inst->worldList()));
         values.append(new ServersPage(inst));
         values.append(new ScreenshotsPage(FS::PathCombine(inst->gameRoot(), "screenshots")));
-        values.append(new InstanceSettingsPage(inst));
+
+        values.append(new LogPage(inst));
         values.append(new OtherLogsPage("logs", tr("Other Logs"), "Other-Logs", inst));
         return values;
     }

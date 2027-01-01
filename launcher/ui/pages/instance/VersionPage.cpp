@@ -110,7 +110,7 @@ class IconProxy : public QIdentityProxyModel {
 
 QIcon VersionPage::icon() const
 {
-    return APPLICATION->icons()->getIcon(m_inst->iconKey());
+    return QIcon::fromTheme("minecraft");
 }
 bool VersionPage::shouldDisplay() const
 {
@@ -135,6 +135,8 @@ VersionPage::VersionPage(MinecraftInstance* inst, QWidget* parent)
     ui->setupUi(this);
 
     ui->toolBar->insertSpacer(ui->actionReload);
+    ui->toolBar->setPrimaryActions({ ui->actionChange_version, ui->actionInstall_Loader });
+    ui->toolBar->setSearchField(ui->filterEdit);
 
     m_profile = m_inst->getPackProfile();
 

@@ -67,7 +67,7 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
     }
 
     m_filesNetJob.reset(new NetJob(tr("Resource download"), APPLICATION->network()));
-    m_filesNetJob->setStatus(tr("Downloading resource:\n%1").arg(m_pack_version.downloadUrl));
+    m_filesNetJob->setStatus(tr("Downloading %1").arg(m_pack_version.fileName));
 
     auto action = Net::ApiRequest::makeFile(
         m_pack_version.downloadUrl, m_pack_model->dir().absoluteFilePath(getFilename()), Net::Request::Option::NoOptions,
@@ -97,9 +97,16 @@ ResourceDownloadTask::ResourceDownloadTask(ModPlatform::IndexedPack::Ptr pack,
     connect(m_filesNetJob.get(), &NetJob::succeeded, this, &ResourceDownloadTask::downloadSucceeded);
     connect(m_filesNetJob.get(), &NetJob::progress, this, &ResourceDownloadTask::downloadProgressChanged);
     connect(m_filesNetJob.get(), &NetJob::stepProgress, this, &ResourceDownloadTask::propagateStepProgress);
+    connect(m_filesNetJob.get(), &NetJob::details, this, [this](QString details) { setDetails(details.replace('\n', " · ")); });
     connect(m_filesNetJob.get(), &NetJob::failed, this, &ResourceDownloadTask::downloadFailed);
 
     addTask(m_filesNetJob);
+}
+
+void ResourceDownloadTask::updateState()
+{
+    // The progress is the one of the download, saving the metadata takes no time
+    setStatus(m_pack_version.fileName);
 }
 
 void ResourceDownloadTask::downloadSucceeded()

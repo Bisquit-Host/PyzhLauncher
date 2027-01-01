@@ -37,8 +37,10 @@
 
 #include "ScreenshotsPage.h"
 #include "BuildConfig.h"
+#include "ui/widgets/EmptyHint.h"
 #include "ui_ScreenshotsPage.h"
 
+#include <QCache>
 #include <QClipboard>
 #include <QEvent>
 #include <QFileIconProvider>
@@ -49,7 +51,6 @@
 #include <QModelIndex>
 #include <QMutableListIterator>
 #include <QPainter>
-#include <QRegularExpression>
 #include <QSet>
 #include <QStyledItemDelegate>
 #include <memory>
@@ -68,7 +69,6 @@
 
 #include <DesktopServices.h>
 #include <FileSystem.h>
-#include "RWStorage.h"
 
 // HACK(@getchoo): Required so MSVC doesn't try to steal our precious variable names
 #if defined(Q_OS_WIN) && defined(small)
@@ -97,38 +97,21 @@ class ScreenshotsFSModel : public QFileSystemModel {
     }
 };
 
-using SharedIconCache = RWStorage<QString, QIcon>;
-using SharedIconCachePtr = std::shared_ptr<SharedIconCache>;
-
-class ThumbnailingResult : public QObject {
+class ThumbnailResult : public QObject {
     Q_OBJECT
-   public slots:
-    void emitResultsReady(const QString& path) { emit resultsReady(path); }
-    void emitResultsFailed(const QString& path) { emit resultsFailed(path); }
    signals:
-    void resultsReady(const QString& path);
-    void resultsFailed(const QString& path);
+    void ready(const QString& path, const QImage& thumbnail);
 };
 
 class ThumbnailRunnable : public QRunnable {
    public:
-    ThumbnailRunnable(QString path, SharedIconCachePtr cache) : m_path(std::move(path)), m_cache(std::move(cache)) {}
+    explicit ThumbnailRunnable(QString path) : m_path(std::move(path)) {}
     void run() override
     {
-        const QFileInfo info(m_path);
-        if (info.isDir()) {
-            return;
-        }
-        if (info.suffix().compare("png", Qt::CaseInsensitive) != 0) {
-            return;
-        }
-        if (!m_cache->stale(m_path)) {
-            return;
-        }
         const QImage image(m_path);
         if (image.isNull()) {
-            m_resultEmitter.emitResultsFailed(m_path);
             qDebug() << "Error loading screenshot (perhaps too large?):" + m_path;
+            emit result.ready(m_path, {});
             return;
         }
         QImage small;
@@ -138,33 +121,29 @@ class ThumbnailRunnable : public QRunnable {
             small = image.scaledToHeight(512).scaledToHeight(256, Qt::SmoothTransformation);
         }
         const QPoint offset((256 - small.width()) / 2, (256 - small.height()) / 2);
-        QImage square(QSize(256, 256), QImage::Format_ARGB32);
+        QImage square(QSize(256, 256), QImage::Format_ARGB32_Premultiplied);
         square.fill(Qt::transparent);
 
         QPainter painter(&square);
         painter.drawImage(offset, small);
         painter.end();
 
-        const QIcon icon(QPixmap::fromImage(square));
-        m_cache->add(m_path, icon);
-        m_resultEmitter.emitResultsReady(m_path);
+        emit result.ready(m_path, square);
     }
+    ThumbnailResult result;
+
+   private:
     QString m_path;
-    SharedIconCachePtr m_cache;
-    ThumbnailingResult m_resultEmitter;
 };
 
-// this is about as elegant and well written as a bag of bricks with scribbles done by insane
-// asylum patients.
+/// Adds thumbnails to the files, which are loaded once they're visible
 class FilterModel : public QIdentityProxyModel {
     Q_OBJECT
    public:
-    explicit FilterModel(QObject* parent = nullptr) : QIdentityProxyModel(parent)
+    explicit FilterModel(QObject* parent = nullptr) : QIdentityProxyModel(parent), m_placeholder(QIcon::fromTheme("screenshot-placeholder"))
     {
         m_thumbnailingPool.setMaxThreadCount(4);
-        m_thumbnailCache = std::make_shared<SharedIconCache>();
-        m_thumbnailCache->add("placeholder", QIcon::fromTheme("screenshot-placeholder"));
-        connect(&watcher, &QFileSystemWatcher::fileChanged, this, &FilterModel::fileChanged);
+        connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &FilterModel::fileChanged);
     }
     ~FilterModel() override
     {
@@ -180,24 +159,19 @@ class FilterModel : public QIdentityProxyModel {
             return {};
         }
         if (role == Qt::DisplayRole || role == Qt::EditRole) {
-            const QVariant result = model->data(mapToSource(proxyIndex), role);
-            static const QRegularExpression s_removeChars("\\.png$");
-            return result.toString().remove(s_removeChars);
+            QString name = model->data(mapToSource(proxyIndex), role).toString();
+            if (name.endsWith(".png")) {
+                name.chop(4);
+            }
+            return name;
         }
         if (role == Qt::DecorationRole) {
-            const QVariant result = model->data(mapToSource(proxyIndex), QFileSystemModel::FilePathRole);
-            const QString filePath = result.toString();
-            if (!watched.contains(filePath)) {
-                const_cast<QFileSystemWatcher&>(watcher).addPath(filePath);
-                const_cast<QSet<QString>&>(watched).insert(filePath);
+            const QString filePath = model->data(mapToSource(proxyIndex), QFileSystemModel::FilePathRole).toString();
+            if (const auto* icon = m_thumbnails.object(filePath)) {
+                return *icon;
             }
-            if (QIcon temp; m_thumbnailCache->get(filePath, temp)) {
-                return temp;
-            }
-            if (!m_failed.contains(filePath)) {
-                const_cast<FilterModel*>(this)->thumbnailImage(filePath);
-            }
-            return (m_thumbnailCache->get("placeholder"));
+            const_cast<FilterModel*>(this)->loadThumbnail(filePath);
+            return m_placeholder;
         }
         return model->data(mapToSource(proxyIndex), role);
     }
@@ -220,33 +194,57 @@ class FilterModel : public QIdentityProxyModel {
     }
 
    private:
-    void thumbnailImage(QString path)
+    void loadThumbnail(const QString& path)
     {
-        auto* runnable = new ThumbnailRunnable(std::move(path), m_thumbnailCache);
-        connect(&runnable->m_resultEmitter, &ThumbnailingResult::resultsReady, this, &FilterModel::thumbnailReady);
-        connect(&runnable->m_resultEmitter, &ThumbnailingResult::resultsFailed, this, &FilterModel::thumbnailFailed);
-        m_thumbnailingPool.start(runnable);
+        if (m_loading.contains(path) || m_failed.contains(path) || !path.endsWith(".png", Qt::CaseInsensitive)) {
+            return;
+        }
+        m_loading.insert(path);
+        if (!m_watched.contains(path)) {
+            m_watched.insert(path);
+            m_watcher.addPath(path);
+        }
+        auto* runnable = new ThumbnailRunnable(path);
+        connect(&runnable->result, &ThumbnailResult::ready, this, &FilterModel::thumbnailReady);
+        // The latest one first, that's where the user has scrolled to
+        m_thumbnailingPool.start(runnable, m_priority++);
     }
+
    private slots:
-    void thumbnailReady(const QString& /*path*/) { emit layoutChanged(); }
-    void thumbnailFailed(const QString& path) { m_failed.insert(path); }
-    void fileChanged(const QString& filepath)
+    void thumbnailReady(const QString& path, const QImage& thumbnail)
     {
-        m_thumbnailCache->setStale(filepath);
-        // reinsert the path...
-        watcher.removePath(filepath);
-        if (QFile::exists(filepath)) {
-            watcher.addPath(filepath);
-            thumbnailImage(filepath);
+        m_loading.remove(path);
+        if (thumbnail.isNull()) {
+            m_failed.insert(path);
+            return;
+        }
+        m_thumbnails.insert(path, new QIcon(QPixmap::fromImage(thumbnail)));
+        const auto index = mapFromSource(static_cast<QFileSystemModel*>(sourceModel())->index(path));
+        if (index.isValid()) {
+            emit dataChanged(index, index, { Qt::DecorationRole });
+        }
+    }
+    void fileChanged(const QString& path)
+    {
+        m_thumbnails.remove(path);
+        m_failed.remove(path);
+        m_watched.remove(path);
+        m_watcher.removePath(path);
+        if (QFile::exists(path)) {
+            loadThumbnail(path);
         }
     }
 
    private:
-    SharedIconCachePtr m_thumbnailCache;
-    QThreadPool m_thumbnailingPool;
+    QIcon m_placeholder;
+    /// 256 KiB each
+    QCache<QString, QIcon> m_thumbnails{ 400 };
+    QSet<QString> m_loading;
     QSet<QString> m_failed;
-    QSet<QString> watched;
-    QFileSystemWatcher watcher;
+    QSet<QString> m_watched;
+    QFileSystemWatcher m_watcher;
+    QThreadPool m_thumbnailingPool;
+    int m_priority = 0;
 };
 
 class CenteredEditingDelegate : public QStyledItemDelegate {
@@ -284,17 +282,20 @@ ScreenshotsPage::ScreenshotsPage(QString path, QWidget* parent)
 
     ui->setupUi(this);
     ui->toolBar->insertSpacer(ui->actionView_Folder);
+    ui->toolBar->setPrimaryActions({ ui->actionView_Folder, ui->actionCopy_Image, ui->actionUpload });
 
     ui->listView->setIconSize(QSize(128, 128));
     ui->listView->setGridSize(QSize(192, 160));
     ui->listView->setSpacing(9);
-    // ui->listView->setUniformItemSizes(true);
+    // every single file would be asked for its thumbnail otherwise
+    ui->listView->setUniformItemSizes(true);
     ui->listView->setLayoutMode(QListView::Batched);
     ui->listView->setViewMode(QListView::IconMode);
     ui->listView->setResizeMode(QListView::Adjust);
     ui->listView->installEventFilter(this);
     ui->listView->setEditTriggers(QAbstractItemView::NoEditTriggers);
     ui->listView->setItemDelegate(new CenteredEditingDelegate(this));
+    new EmptyHint(ui->listView, tr("No screenshots yet"), tr("Press F2 in the game to take one."));
     ui->listView->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->listView, &QListView::customContextMenuRequested, this, &ScreenshotsPage::showContextMenu);
     connect(ui->listView, &QAbstractItemView::activated, this, &ScreenshotsPage::onItemActivated);

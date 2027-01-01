@@ -58,8 +58,8 @@
 #include "java/download/SymlinkTask.h"
 #include "tasks/SequentialTask.h"
 #endif
-AutoInstallJava::AutoInstallJava(LaunchTask* parent)
-    : LaunchStep(parent), m_instance(m_parent->instance()), m_supported_arch(SysInfo::getSupportedJavaArchitecture()) {};
+AutoInstallJava::AutoInstallJava(LaunchTask* parent, Net::Mode mode)
+    : LaunchStep(parent), m_instance(m_parent->instance()), m_supported_arch(SysInfo::getSupportedJavaArchitecture()), m_mode(mode) {};
 
 void AutoInstallJava::executeTask()
 {
@@ -69,7 +69,8 @@ void AutoInstallJava::executeTask()
     const auto autoDownload = APPLICATION->settings()->get("AutomaticJavaDownload").toBool();
     const auto alreadyHasJava = settings->get("OverrideJavaLocation").toBool() && QFileInfo::exists(settings->get("JavaPath").toString());
     // Only auto-update if:
-    const auto autoUpdate = APPLICATION->settings()->get("AutomaticJavaUpdate").toBool() &&  // It has been explicitly enabled
+    const auto autoUpdate = m_mode == Net::Mode::Online &&  // There's nothing to wait for while offline
+                            APPLICATION->settings()->get("AutomaticJavaUpdate").toBool() &&  // It has been explicitly enabled
                             autoDownload &&                                                  // We are allowed to download Java
                             settings->get("AutomaticJava").toBool();  // This launch step has (probably) ran before and installed Java
     m_shouldCheckForUpdate = autoUpdate;

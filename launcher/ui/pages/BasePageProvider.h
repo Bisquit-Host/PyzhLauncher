@@ -17,6 +17,7 @@
 
 #include <functional>
 #include "ui/pages/BasePage.h"
+#include "ui/pages/LazyPage.h"
 
 class BasePageProvider {
    public:
@@ -45,9 +46,9 @@ class GenericPageProvider : public BasePageProvider {
     void addPageCreator(PageCreator page) { m_creators.append(page); }
 
     template <typename PageClass>
-    void addPage()
+    void addPage(const LazyPage::Info& info)
     {
-        addPageCreator([]() { return new PageClass(); });
+        addPageCreator([info]() { return new LazyPage(info, [] { return new PageClass(); }); });
     }
 
    private:

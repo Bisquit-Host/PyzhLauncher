@@ -7,6 +7,9 @@
 #include "minecraft/PackProfile.h"
 #include "net/ChecksumValidator.h"
 
+#include <QCryptographicHash>
+#include <QFile>
+
 #include "Application.h"
 
 #include "net/ApiRequest.h"
@@ -24,6 +27,18 @@ void AssetUpdateTask::executeTask()
     auto assets = profile->getMinecraftAssets();
     QUrl indexUrl = assets->url;
     QString localPath = assets->id + ".json";
+
+    // The version says what the content has to be. If that's what we have, there's nothing to ask the server for.
+    if (!assets->sha1.isEmpty()) {
+        QFile file("assets/indexes/" + localPath);
+        QCryptographicHash hash(QCryptographicHash::Sha1);
+        if (file.open(QIODevice::ReadOnly) && hash.addData(&file) &&
+            assets->sha1.compare(QLatin1String(hash.result().toHex()), Qt::CaseInsensitive) == 0) {
+            assetIndexFinished();
+            return;
+        }
+    }
+
     auto job = makeShared<NetJob>(tr("Asset index for %1").arg(m_inst->name()), APPLICATION->network());
 
     auto metacache = APPLICATION->metacache();

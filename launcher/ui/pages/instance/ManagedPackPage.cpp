@@ -128,7 +128,7 @@ QString ManagedPackPage::displayName() const
 
 QIcon ManagedPackPage::icon() const
 {
-    return QIcon::fromTheme(m_inst->getManagedPackType());
+    return QIcon::fromTheme("brand-" + m_inst->getManagedPackType(), QIcon::fromTheme("package"));
 }
 
 QString ManagedPackPage::helpPage() const

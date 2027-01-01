@@ -40,14 +40,13 @@
 #include <DesktopServices.h>
 #include <QGraphicsOpacityEffect>
 #include "BuildConfig.h"
-#include "ui/themes/ITheme.h"
 #include "ui/themes/ThemeManager.h"
 
 #include <Application.h>
 #include "settings/SettingsObject.h"
+#include "ui/widgets/SettingsForm.h"
 
-AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
-    : QWidget(parent), m_ui(new Ui::AppearanceWidget), m_themesOnly(themesOnly)
+AppearanceWidget::AppearanceWidget(QWidget* parent) : QWidget(parent), m_ui(new Ui::AppearanceWidget)
 {
     m_ui->setupUi(this);
 
@@ -57,38 +56,46 @@ AppearanceWidget::AppearanceWidget(bool themesOnly, QWidget* parent)
 
     m_defaultFormat = QTextCharFormat(m_ui->consolePreview->currentCharFormat());
 
-    if (themesOnly) {
-        m_ui->catPackLabel->hide();
-        m_ui->catPackComboBox->hide();
-        m_ui->catPackFolder->hide();
-        m_ui->settingsBox->hide();
-        m_ui->consolePreview->hide();
-        m_ui->catPreview->hide();
-    } else {
-        loadSettings();
+    using PyzhTheme::Appearance;
+    m_ui->widgetStyleComboBox->addItem(tr("System"), QVariant::fromValue(Appearance::System));
+    m_ui->widgetStyleComboBox->addItem(tr("Light"), QVariant::fromValue(Appearance::Light));
+    m_ui->widgetStyleComboBox->addItem(tr("Dark"), QVariant::fromValue(Appearance::Dark));
 
-        updateConsolePreview();
-        updateCatPreview();
-    }
+    auto* form = new SettingsForm(this);
+    auto* section = form->addSection(tr("Theme"));
+    section->addRow(m_ui->widgetStyleLabel, { m_ui->widgetStyleComboBox });
+
+    section = form->addSection(tr("Log"));
+    section->addRow(m_ui->label, { m_ui->consoleFont, m_ui->fontSizeBox });
+    m_ui->consolePreview->setFixedHeight(112);
+    section->addWide(nullptr, m_ui->consolePreview);
+
+    section = form->addSection(tr("Cat"));
+    section->addSwitch(m_ui->enableCatCheckBox);
+    auto* catSection = form->addSection(m_ui->catSettingsBox);
+    catSection->addRow(m_ui->catPackLabel, { m_ui->catPackComboBox, m_ui->catPackFolder });
+    m_ui->catOpacitySlider->setFixedWidth(180);
+    catSection->addRow(m_ui->catOpacityLabel, { m_ui->catOpacitySlider });
+    catSection->addRow(m_ui->catFitLabel, { m_ui->catFitComboBox });
+    catSection->addWide(nullptr, m_ui->catPreview);
+
+    loadSettings();
+
+    updateConsolePreview();
+    updateCatPreview();
 
     connect(m_ui->fontSizeBox, &QSpinBox::valueChanged, this, &AppearanceWidget::updateConsolePreview);
     connect(m_ui->consoleFont, &QFontComboBox::currentFontChanged, this, &AppearanceWidget::updateConsolePreview);
 
-    connect(m_ui->iconsComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyIconTheme);
-    connect(m_ui->widgetStyleComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyWidgetTheme);
+    connect(m_ui->widgetStyleComboBox, &QComboBox::activated, this, [this] {
+        APPLICATION->themeManager()->setAppearance(m_ui->widgetStyleComboBox->currentData().value<Appearance>());
+        updateConsolePreview();
+    });
     connect(m_ui->catPackComboBox, &QComboBox::currentIndexChanged, this, &AppearanceWidget::applyCatTheme);
     connect(m_ui->catOpacitySlider, &QAbstractSlider::valueChanged, this, &AppearanceWidget::updateCatPreview);
 
-    connect(m_ui->iconsFolder, &QPushButton::clicked, this,
-            [] { DesktopServices::openPath(APPLICATION->themeManager()->getIconThemesFolder().path()); });
-    connect(m_ui->widgetStyleFolder, &QPushButton::clicked, this,
-            [] { DesktopServices::openPath(APPLICATION->themeManager()->getApplicationThemesFolder().path()); });
     connect(m_ui->catPackFolder, &QPushButton::clicked, this,
             [] { DesktopServices::openPath(APPLICATION->themeManager()->getCatPacksFolder().path()); });
-    connect(m_ui->reloadThemesButton, &QPushButton::clicked, this, [this] {
-        m_themeSettingsLoaded = false;
-        loadThemeSettings();
-    });
 }
 
 AppearanceWidget::~AppearanceWidget()
@@ -138,30 +145,6 @@ void AppearanceWidget::retranslateUi()
     m_ui->retranslateUi(this);
 }
 
-void AppearanceWidget::applyIconTheme(int index)
-{
-    auto settings = APPLICATION->settings();
-    auto originalIconTheme = settings->get("IconTheme").toString();
-    auto newIconTheme = m_ui->iconsComboBox->itemData(index).toString();
-    if (originalIconTheme != newIconTheme) {
-        settings->set("IconTheme", newIconTheme);
-        APPLICATION->themeManager()->applyCurrentlySelectedTheme();
-    }
-}
-
-void AppearanceWidget::applyWidgetTheme(int index)
-{
-    auto settings = APPLICATION->settings();
-    auto originalAppTheme = settings->get("ApplicationTheme").toString();
-    auto newAppTheme = m_ui->widgetStyleComboBox->itemData(index).toString();
-    if (originalAppTheme != newAppTheme) {
-        settings->set("ApplicationTheme", newAppTheme);
-        APPLICATION->themeManager()->applyCurrentlySelectedTheme();
-    }
-
-    updateConsolePreview();
-}
-
 void AppearanceWidget::applyCatTheme(int index)
 {
     auto settings = APPLICATION->settings();
@@ -177,71 +160,20 @@ void AppearanceWidget::applyCatTheme(int index)
 
 void AppearanceWidget::loadThemeSettings()
 {
-    if (m_themeSettingsLoaded) {
-        return;
-    }
-    m_themeSettingsLoaded = true;
+    auto* manager = APPLICATION->themeManager();
+    m_ui->widgetStyleComboBox->setCurrentIndex(m_ui->widgetStyleComboBox->findData(QVariant::fromValue(manager->appearance())));
 
-    APPLICATION->themeManager()->refresh();
-
-    m_ui->iconsComboBox->blockSignals(true);
-    m_ui->widgetStyleComboBox->blockSignals(true);
-    m_ui->catPackComboBox->blockSignals(true);
-
-    m_ui->iconsComboBox->clear();
-    m_ui->widgetStyleComboBox->clear();
+    // packs may have been added in the meantime
+    manager->refreshCatPacks();
+    const QSignalBlocker blocker(m_ui->catPackComboBox);
     m_ui->catPackComboBox->clear();
-
-    SettingsObject* settings = APPLICATION->settings();
-
-    const QString currentIconTheme = settings->get("IconTheme").toString();
-    const auto iconThemes = APPLICATION->themeManager()->getValidIconThemes();
-
-    {
-        auto restoreOldIconTheme = qScopeGuard([prev = QIcon::themeName()] { QIcon::setThemeName(prev); });
-        const auto sampleIcon = QIcon::fromTheme("appearance");
-        for (int i = 0; i < iconThemes.count(); ++i) {
-            const IconTheme* theme = iconThemes[i];
-
-            QIcon::setThemeName(theme->id());
-            m_ui->iconsComboBox->addItem(sampleIcon.pixmap(32, 32), theme->name(), theme->id());
-
-            if (currentIconTheme == theme->id())
-                m_ui->iconsComboBox->setCurrentIndex(i);
+    const QString currentCat = APPLICATION->settings()->get("BackgroundCat").toString();
+    for (const auto* cat : manager->getValidCatPacks()) {
+        m_ui->catPackComboBox->addItem(QIcon(cat->path()), cat->name(), cat->id());
+        if (currentCat == cat->id()) {
+            m_ui->catPackComboBox->setCurrentIndex(m_ui->catPackComboBox->count() - 1);
         }
     }
-
-    const QString currentTheme = settings->get("ApplicationTheme").toString();
-    auto themes = APPLICATION->themeManager()->getValidApplicationThemes();
-    for (int i = 0; i < themes.count(); ++i) {
-        ITheme* theme = themes[i];
-
-        m_ui->widgetStyleComboBox->addItem(theme->name(), theme->id());
-
-        if (!theme->tooltip().isEmpty())
-            m_ui->widgetStyleComboBox->setItemData(i, theme->tooltip(), Qt::ToolTipRole);
-
-        if (currentTheme == theme->id())
-            m_ui->widgetStyleComboBox->setCurrentIndex(i);
-    }
-
-    if (!m_themesOnly) {
-        const QString currentCat = settings->get("BackgroundCat").toString();
-        const auto cats = APPLICATION->themeManager()->getValidCatPacks();
-        for (int i = 0; i < cats.count(); ++i) {
-            const CatPack* cat = cats[i];
-
-            QIcon catIcon = QIcon(QString("%1").arg(cat->path()));
-            m_ui->catPackComboBox->addItem(catIcon, cat->name(), cat->id());
-
-            if (currentCat == cat->id())
-                m_ui->catPackComboBox->setCurrentIndex(i);
-        }
-    }
-
-    m_ui->iconsComboBox->blockSignals(false);
-    m_ui->widgetStyleComboBox->blockSignals(false);
-    m_ui->catPackComboBox->blockSignals(false);
 }
 
 void AppearanceWidget::updateConsolePreview()

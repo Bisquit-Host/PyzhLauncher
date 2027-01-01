@@ -281,6 +281,12 @@ bool FileIgnoreProxy::filterFile(const QFileInfo& file) const
     return m_blocked.covers(relPath(file.absoluteFilePath())) || ignoreFile(file);
 }
 
+bool FileIgnoreProxy::filterDirectory(const QFileInfo& directory) const
+{
+    const auto path = relPath(directory.absoluteFilePath());
+    return m_blocked.covers(path) || m_ignoreFilePaths.covers(path);
+}
+
 void FileIgnoreProxy::loadBlockedPathsFromFile(const QString& fileName)
 {
     QFile ignoreFile(fileName);

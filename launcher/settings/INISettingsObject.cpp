@@ -55,28 +55,27 @@ bool INISettingsObject::reload()
         return false;
     }
 
-    bool suspendSavePrev = m_suspendSave;
     bool doSavePrev = m_doSave;
 
-    m_suspendSave = true;
+    m_suspendSave++;
     bool result = SettingsObject::reload();
 
-    m_suspendSave = suspendSavePrev;
+    m_suspendSave--;
     m_doSave = doSavePrev;
     return result;
 }
 
 void INISettingsObject::suspendSave()
 {
-    Q_ASSERT(!m_suspendSave);
-    m_suspendSave = true;
+    m_suspendSave++;
 }
 
 void INISettingsObject::resumeSave()
 {
-    Q_ASSERT(m_suspendSave);
-    m_suspendSave = false;
-    if (m_doSave) {
+    Q_ASSERT(m_suspendSave > 0);
+    m_suspendSave--;
+    if (m_suspendSave == 0 && m_doSave) {
+        m_doSave = false;
         doSave();
     }
 }
@@ -84,25 +83,31 @@ void INISettingsObject::resumeSave()
 void INISettingsObject::changeSetting(const Setting& setting, QVariant value)
 {
     if (contains(setting.id())) {
+        bool changed = false;
         // valid value -> set the main config, remove all the sysnonyms
         if (value.isValid()) {
             auto list = setting.configKeys();
-            m_ini.set(list.takeFirst(), value);
+            const auto key = list.takeFirst();
+            // Settings are applied all the time without having changed. Don't write the file for that.
+            changed = !m_ini.contains(key) || m_ini.value(key) != value;
+            m_ini.set(key, value);
             for (auto iter : list)
-                m_ini.remove(iter);
+                changed |= m_ini.remove(iter) > 0;
         }
         // invalid -> remove all (just like resetSetting)
         else {
             for (auto iter : setting.configKeys())
-                m_ini.remove(iter);
+                changed |= m_ini.remove(iter) > 0;
         }
-        doSave();
+        if (changed) {
+            doSave();
+        }
     }
 }
 
 void INISettingsObject::doSave()
 {
-    if (m_suspendSave) {
+    if (m_suspendSave > 0) {
         m_doSave = true;
     } else {
         qDebug() << "Saving INI settings to" << m_filePath;
@@ -114,9 +119,12 @@ void INISettingsObject::resetSetting(const Setting& setting)
 {
     // if we have the setting, remove all the synonyms. ALL OF THEM
     if (contains(setting.id())) {
+        bool changed = false;
         for (auto iter : setting.configKeys())
-            m_ini.remove(iter);
-        doSave();
+            changed |= m_ini.remove(iter) > 0;
+        if (changed) {
+            doSave();
+        }
     }
 }
 

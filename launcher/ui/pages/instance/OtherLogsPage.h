@@ -82,6 +82,14 @@ class OtherLogsPage : public QWidget, public BasePage {
     void findPreviousActivated();
 
    private:
+    struct Content {
+        QList<LogModel::Entry> entries;
+        QString error;
+    };
+    static Content readFile(const QString& path, bool isLauncherLog, int maxLines, const QString& overflowMessage);
+    void showContent(const Content& content);
+    void showMessage(const QString& message);
+
     void reload();
     void modelStateToUI();
     void UIToModelState();
@@ -104,4 +112,7 @@ class OtherLogsPage : public QWidget, public BasePage {
 
     LogFormatProxyModel* m_proxy;
     LogModel* m_model;
+    /// Changes with every file, as they're read in the background
+    int m_currentLoad = 0;
+    bool m_loading = false;
 };

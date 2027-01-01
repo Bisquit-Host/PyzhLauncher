@@ -29,6 +29,10 @@ class CatPainter : public QObject {
     CatPainter(const QString& path, QObject* parent = nullptr);
     virtual ~CatPainter() = default;
     void paint(QPainter*, const QRect&);
+    /// Animations keep the processor busy even if nobody sees them
+    void setPaused(bool paused);
+    /// Area that was covered the last time it was painted
+    QRect lastRect() const { return m_lastRect; }
 
    signals:
     void updateFrame();
@@ -36,4 +40,8 @@ class CatPainter : public QObject {
    private:
     QMovie* m_movie = nullptr;
     QPixmap m_image;
+
+    QPixmap m_scaled;
+    qint64 m_scaledFrom = 0;
+    QRect m_lastRect;
 };

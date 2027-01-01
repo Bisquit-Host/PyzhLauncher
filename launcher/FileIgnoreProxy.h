@@ -71,6 +71,8 @@ class FileIgnoreProxy : public QSortFilterProxyModel {
     inline SeparatorPrefixTree<'/'>& ignoreFilesWithPath() { return m_ignoreFilePaths; }
 
     bool filterFile(const QFileInfo& fileName) const;
+    /// Whether everything in this folder is left out
+    bool filterDirectory(const QFileInfo& directory) const;
 
     void loadBlockedPathsFromFile(const QString& fileName);
 

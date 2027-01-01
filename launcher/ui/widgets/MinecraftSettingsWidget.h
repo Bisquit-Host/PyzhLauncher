@@ -60,6 +60,7 @@ class MinecraftSettingsWidget : public QWidget {
     void saveSettings();
 
    private:
+    void createForms();
     void openGlobalSettings();
     void updateAccountsMenu(SettingsObject& settings) const;
     bool isQuickPlaySupported();
@@ -74,5 +75,6 @@ class MinecraftSettingsWidget : public QWidget {
     Ui::MinecraftSettingsWidget* m_ui;
     JavaSettingsWidget* m_javaSettings = nullptr;
     bool m_quickPlaySingleplayer = false;
+    QWidget* m_loaders = nullptr;
     QList<std::pair<ModLoaderType, QCheckBox*>> m_loaderCheckBoxes;
 };

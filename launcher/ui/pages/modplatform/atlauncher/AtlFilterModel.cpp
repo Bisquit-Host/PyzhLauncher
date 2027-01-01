@@ -59,7 +59,7 @@ FilterModel::Sorting FilterModel::getCurrentSorting()
 void FilterModel::setSearchTerm(const QString term)
 {
     searchTerm = term.trimmed();
-    invalidate();
+    invalidateRowsFilter();  // the order stays the same
 }
 
 bool FilterModel::filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const
@@ -93,7 +93,7 @@ bool FilterModel::lessThan(const QModelIndex& left, const QModelIndex& right) co
         Version rv(rightPack.versions.at(0).minecraft);
         return lv < rv;
     } else if (currentSorting == ByName) {
-        return StringUtils::naturalCompare(leftPack.name, rightPack.name, Qt::CaseSensitive) >= 0;
+        return StringUtils::naturalCompare(leftPack.name, rightPack.name, Qt::CaseSensitive) > 0;
     }
 
     // Invalid sorting set, somehow...

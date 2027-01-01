@@ -17,6 +17,8 @@
  */
 #include "ExportToZipTask.h"
 
+#include <QElapsedTimer>
+#include <QSet>
 #include <QtConcurrent>
 
 #include "FileSystem.h"
@@ -43,19 +45,27 @@ auto ExportToZipTask::exportZip() -> Result<>
     for (auto fileName : m_extraFiles.keys()) {
         if (m_buildZipFuture.isCanceled())
             return {};
-        if (const auto result = m_output.addFile(fileName, m_extraFiles[fileName]); !result) {
+        if (const auto result = m_output.addData(fileName, m_extraFiles[fileName]); !result) {
             return std::unexpected(tr("Could not add %1: %2").arg(fileName, result.error()));
         }
     }
 
+    const QSet<QString> excluded(m_excludeFiles.cbegin(), m_excludeFiles.cend());
+    QElapsedTimer lastUpdate;
+    lastUpdate.start();
+    int done = 0;
     for (const QFileInfo& file : m_files) {
         if (m_buildZipFuture.isCanceled())
             return {};
 
         auto absolute = file.absoluteFilePath();
         auto relative = m_dir.relativeFilePath(absolute);
-        setStatus("Compressing: " + relative);
-        setProgress(m_progress + 1, m_progressTotal);
+        done++;
+        if (lastUpdate.elapsed() > 30 || done == m_files.size()) {
+            lastUpdate.restart();
+            setStatus("Compressing: " + relative);
+            setProgress(done, m_files.size());
+        }
         if (m_followSymlinks) {
             if (file.isSymLink())
                 absolute = file.symLinkTarget();
@@ -63,7 +73,7 @@ auto ExportToZipTask::exportZip() -> Result<>
                 absolute = file.canonicalFilePath();
         }
 
-        if (!m_excludeFiles.contains(relative)) {
+        if (!excluded.contains(relative)) {
             if (const auto result = m_output.addFile(absolute, m_destinationPrefix + relative); !result) {
                 return std::unexpected(tr("Could not read and compress %1: %2").arg(relative, result.error()));
             }
@@ -79,9 +89,11 @@ auto ExportToZipTask::exportZip() -> Result<>
 void ExportToZipTask::finish()
 {
     if (m_buildZipFuture.isCanceled()) {
+        m_output.cancel();
         FS::deletePath(m_outputPath);
         emitAborted();
     } else if (auto result = m_buildZipFuture.result(); !result) {
+        m_output.cancel();
         FS::deletePath(m_outputPath);
         emitFailed(result.error());
     } else {

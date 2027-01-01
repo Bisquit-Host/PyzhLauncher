@@ -22,6 +22,8 @@
 #include "minecraft/MinecraftInstance.h"
 #include "minecraft/PackProfile.h"
 #include "modplatform/ModIndex.h"
+#include "settings/Setting.h"
+#include "settings/SettingsObject.h"
 
 #include <QDebug>
 #include <utility>
@@ -32,7 +34,35 @@ InstanceProxyModel::InstanceProxyModel(QObject* parent) : QSortFilterProxyModel(
     m_naturalSort.setCaseSensitivity(Qt::CaseSensitivity::CaseInsensitive);
     // FIXME: use loaded translation as source of locale instead, hook this up to translation changes
     m_naturalSort.setLocale(QLocale::system());
+
+    auto sortSetting = APPLICATION->settings()->getSetting("InstSortMode");
+    m_sortMode = parseSortMode(sortSetting->get().toString());
+    connect(sortSetting.get(), &Setting::SettingChanged, this, [this](const Setting&, const QVariant& value) {
+        m_sortMode = parseSortMode(value.toString());
+        invalidate();
+    });
 }
+
+InstanceProxyModel::SortMode InstanceProxyModel::parseSortMode(const QString& mode)
+{
+    if (mode == "LastLaunch") {
+        return SortMode::LastLaunch;
+    }
+    if (mode == "Playtime") {
+        return SortMode::Playtime;
+    }
+    return SortMode::Name;
+}
+
+void InstanceProxyModel::setGroupFilter(std::optional<QString> group)
+{
+    if (m_groupFilter == group) {
+        return;
+    }
+    m_groupFilter = std::move(group);
+    invalidateFilter();
+}
+
 void InstanceProxyModel::filterBy(QStringList mcVersions, QSet<ModLoaderType> loader)
 {
     m_mcVersions = std::move(mcVersions);
@@ -77,15 +107,17 @@ bool InstanceProxyModel::subSortLessThan(const QModelIndex& left, const QModelIn
 {
     auto* pdataLeft = static_cast<BaseInstance*>(left.internalPointer());
     auto* pdataRight = static_cast<BaseInstance*>(right.internalPointer());
-    QString sortMode = APPLICATION->settings()->get("InstSortMode").toString();
-    if (sortMode == "LastLaunch") {
-        return pdataLeft->lastLaunch() > pdataRight->lastLaunch();
+    qint64 leftKey = 0;
+    qint64 rightKey = 0;
+    if (m_sortMode == SortMode::LastLaunch) {
+        leftKey = pdataLeft->lastLaunch();
+        rightKey = pdataRight->lastLaunch();
+    } else if (m_sortMode == SortMode::Playtime) {
+        leftKey = pdataLeft->totalTimePlayed();
+        rightKey = pdataRight->totalTimePlayed();
     }
-    if (sortMode == "Playtime") {
-        if (pdataLeft->totalTimePlayed() == pdataRight->totalTimePlayed()) {
-            return m_naturalSort.compare(pdataLeft->name(), pdataRight->name()) < 0;
-        }
-        return pdataLeft->totalTimePlayed() > pdataRight->totalTimePlayed();
+    if (leftKey != rightKey) {
+        return leftKey > rightKey;
     }
     return m_naturalSort.compare(pdataLeft->name(), pdataRight->name()) < 0;
 }
@@ -94,6 +126,9 @@ bool InstanceProxyModel::filterAcceptsRow(int sourceRow, const QModelIndex& sour
 {
     auto data = sourceModel()->index(sourceRow, 0, sourceParent);
     auto* inst = static_cast<MinecraftInstance*>(data.internalPointer());
+    if (m_groupFilter.has_value() && data.data(InstanceViewRoles::GroupRole).toString() != *m_groupFilter) {
+        return false;
+    }
     if (!m_searchTerm.isEmpty() && !inst->name().contains(m_searchTerm, Qt::CaseInsensitive)) {
         return false;
     }

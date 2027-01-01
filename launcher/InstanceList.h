@@ -42,6 +42,7 @@
 #include <QPair>
 #include <QSet>
 #include <QStack>
+#include <QTimer>
 #include <cstdint>
 
 #include "minecraft/MinecraftInstance.h"
@@ -89,7 +90,8 @@ class InstanceList : public QAbstractListModel {
     enum AdditionalRoles {
         GroupRole = Qt::UserRole,
         InstancePointerRole = 0x34B1CB48,  ///< Return pointer to real instance
-        InstanceIDRole = 0x34B1CB49        ///< Return id if the instance
+        InstanceIDRole = 0x34B1CB49,       ///< Return id if the instance
+        VersionSummaryRole = 0x34B1CB4A    ///< Game version and mod loader for display
     };
     /*!
      * \brief Error codes returned by functions in the InstanceList class.
@@ -197,6 +199,8 @@ class InstanceList : public QAbstractListModel {
     QHash<InstanceId, QString> m_instanceRootDirMap;
     QString rootDirOf(const InstanceId& id) const;
     QFileSystemWatcher* m_watcher;
+    /// coalesces bursts of directory change notifications into a single reload
+    QTimer m_reloadTimer;
     // FIXME: this is so inefficient that looking at it is almost painful.
     QSet<QString> m_collapsedGroups;
     QMap<InstanceId, GroupId> m_instanceGroupIndex;

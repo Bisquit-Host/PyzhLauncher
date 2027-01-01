@@ -39,6 +39,7 @@
 
 #include <QFileDialog>
 #include <QFileInfo>
+#include <QGridLayout>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
@@ -62,6 +63,7 @@
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui/dialogs/VersionSelectDialog.h"
 #include "ui/java/InstallJavaDialog.h"
+#include "ui/widgets/SettingsForm.h"
 
 #include "ui_JavaSettingsWidget.h"
 
@@ -121,6 +123,33 @@ JavaSettingsWidget::JavaSettingsWidget(MinecraftInstance* instance, QWidget* par
         });
     }
 
+    auto* form = new SettingsForm(this);
+
+    auto* section = form->addSection(m_ui->memoryGroupBox);
+    section->addRow(m_ui->labelMinMem, { m_ui->minMemSpinBox });
+    section->addRow(m_ui->labelMaxMem, { m_ui->maxMemSpinBox });
+    section->addSwitch(m_ui->lowMemWarningCheckBox);
+    section->addNote(m_ui->labelMaxMemNotice);
+
+    section = form->addSection(m_ui->javaInstallationGroupBox);
+    section->addRow(m_ui->label_4, { m_ui->javaPathTextBox, m_ui->javaBrowseBtn, m_ui->javaDetectBtn });
+    section->addSwitch(m_ui->autodetectJavaCheckBox);
+    section->addSwitch(m_ui->autodownloadJavaCheckBox);
+    section->addSwitch(m_ui->autoupdateJavaCheckBox);
+    section->addSwitch(m_ui->skipCompatibilityCheckBox);
+    section->addSwitch(m_ui->skipWizardCheckBox);
+    section->addRow(nullptr, { m_ui->javaTestBtn, m_ui->javaDownloadBtn });
+
+    section = form->addSection(m_ui->javaArgumentsGroupBox);
+    m_ui->jvmArgsTextBox->setFixedHeight(84);
+    section->addWide(nullptr, m_ui->jvmArgsTextBox);
+
+    section = form->addSection(m_ui->pinnedJavaGroupBox);
+    auto* pinned = new QWidget(this);
+    m_pinnedJavaLayout = new QGridLayout(pinned);
+    m_pinnedJavaLayout->setContentsMargins(0, 0, 0, 0);
+    section->addWide(nullptr, pinned);
+
     connect(m_ui->javaTestBtn, &QPushButton::clicked, this, &JavaSettingsWidget::onJavaTest);
     connect(m_ui->javaDetectBtn, &QPushButton::clicked, this, &JavaSettingsWidget::onJavaAutodetect);
     connect(m_ui->javaBrowseBtn, &QPushButton::clicked, this, &JavaSettingsWidget::onJavaBrowse);
@@ -139,7 +168,7 @@ JavaSettingsWidget::~JavaSettingsWidget()
 
 void JavaSettingsWidget::setupPinnedJavaRows(const QVariantMap& javas)
 {
-    auto* layout = m_ui->pinnedJavaGridLayout;
+    auto* layout = m_pinnedJavaLayout;
     layout->setColumnStretch(1, 1);
 
     while (auto* item = layout->takeAt(0)) {
@@ -160,19 +189,19 @@ void JavaSettingsWidget::setupPinnedJavaRows(const QVariantMap& javas)
 
     m_pinnedJavaEdits.clear();
     for (int major : pinnableMajors) {
-        auto* label = new QLabel(tr("Java %1:").arg(major), m_ui->pinnedJavaGroupBox);
-        auto* edit = new QLineEdit(m_ui->pinnedJavaGroupBox);
+        auto* label = new QLabel(tr("Java %1").arg(major), layout->parentWidget());
+        auto* edit = new QLineEdit(layout->parentWidget());
         edit->setToolTip(tr("Path to the Java %1 executable to use for instances that require it. "
                             "Leave empty to use the automatically detected one.")
                              .arg(major));
         edit->setText(javas.value(QString::number(major)).toString());
         label->setBuddy(edit);
 
-        auto* browseBtn = new QPushButton(tr("Browse"), m_ui->pinnedJavaGroupBox);
+        auto* browseBtn = new QPushButton(tr("Browse"), layout->parentWidget());
         browseBtn->setToolTip(tr("Pick the Java %1 executable from the file system.").arg(major));
         connect(browseBtn, &QPushButton::clicked, this, [this, major] { onJavaBrowseMajor(major); });
 
-        auto* detectBtn = new QPushButton(tr("Detect"), m_ui->pinnedJavaGroupBox);
+        auto* detectBtn = new QPushButton(tr("Detect"), layout->parentWidget());
         detectBtn->setToolTip(tr("Pick a detected Java %1 installation.").arg(major));
         connect(detectBtn, &QPushButton::clicked, this, [this, major] { onJavaDetectMajor(major); });
 
@@ -194,10 +223,12 @@ void JavaSettingsWidget::warnAboutUnresolvablePinnedPaths() const
             bad.append(tr("Java %1: %2").arg(major).arg(path));
         }
     }
-    if (bad.isEmpty()) {
+    // settings are applied quite often, once is enough
+    if (bad.isEmpty() || bad == m_warnedPaths) {
         return;
     }
-    CustomMessageBox::selectable(m_ui->pinnedJavaGroupBox, tr("Pinned Java Installations"),
+    m_warnedPaths = bad;
+    CustomMessageBox::selectable(const_cast<JavaSettingsWidget*>(this), tr("Pinned Java Installations"),
                                  tr("The following pinned Java paths could not be found on your system. They were saved anyway, "
                                     "but instances needing those versions will fall back to the usual detection.\n\n%1")
                                      .arg(bad.join('\n')),

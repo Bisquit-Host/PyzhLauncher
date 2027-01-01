@@ -172,6 +172,9 @@ bool parseMinecraftProfile(const QByteArray& data, MinecraftProfile& output)
             continue;
         }
         // we deal with only the active skin
+        if (skinOut.url == output.skin.url) {
+            skinOut.data = output.skin.data;  // the address depends on the content, so it's the same one
+        }
         output.skin = skinOut;
         break;
     }

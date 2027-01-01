@@ -17,7 +17,6 @@
  */
 
 #include "ImportFTBPage.h"
-#include "ui/widgets/ProjectItem.h"
 #include "ui_ImportFTBPage.h"
 
 #include <QFileDialog>
@@ -28,6 +27,7 @@
 #include "ListModel.h"
 #include "modplatform/import_ftb/PackInstallTask.h"
 #include "ui/dialogs/NewInstanceDialog.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 namespace FTBImportAPP {
 
@@ -66,7 +66,10 @@ ImportFTBPage::ImportFTBPage(NewInstanceDialog* dialog, QWidget* parent) : QWidg
             listModel->setPath(dir);
     });
 
-    ui->modpackList->setItemDelegate(new ProjectItemDelegate(this));
+    ui->browseButton->setToolTip(tr("Select FTBApp instances directory"));
+    new PackBrowser(
+        this,
+        { .search = ui->searchEdit, .actions = { ui->sortByBox, ui->browseButton }, .views = { ui->modpackList }, .note = ui->label });
     ui->modpackList->selectionModel()->reset();
 }
 

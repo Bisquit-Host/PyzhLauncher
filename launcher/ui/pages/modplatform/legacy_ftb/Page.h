@@ -45,6 +45,7 @@
 #include "ui/pages/modplatform/ModpackProviderBasePage.h"
 
 class NewInstanceDialog;
+class PackBrowser;
 
 namespace LegacyFTB {
 
@@ -63,7 +64,7 @@ class Page : public QWidget, public ModpackProviderBasePage {
     explicit Page(NewInstanceDialog* dialog, QWidget* parent = 0);
     virtual ~Page();
     QString displayName() const override { return "FTB Legacy"; }
-    QIcon icon() const override { return QIcon::fromTheme("ftb_logo"); }
+    QIcon icon() const override { return QIcon::fromTheme("brand-ftb"); }
     QString id() const override { return "legacy_ftb"; }
     QString helpPage() const override { return "FTB-legacy"; }
     bool shouldDisplay() const override;
@@ -103,7 +104,7 @@ class Page : public QWidget, public ModpackProviderBasePage {
    private:
     FilterModel* currentModel = nullptr;
     QTreeView* currentList = nullptr;
-    QTextBrowser* currentModpackInfo = nullptr;
+    PackBrowser* m_browser = nullptr;
 
     bool initialized = false;
     Modpack selected;

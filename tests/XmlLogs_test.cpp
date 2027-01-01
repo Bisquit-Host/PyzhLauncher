@@ -39,6 +39,58 @@ class XmlLogParseTest : public QObject {
 
    private slots:
 
+    void events_inSeveralLines()
+    {
+        LogParser parser;
+        QList<LogParser::ParsedItem> items;
+        auto add = [&](const QString& line) {
+            parser.appendLine(line);
+            items.append(parser.parseAvailable());
+        };
+        add("before <log4j:Event logger=\"a\" timestamp=\"1\" level=\"INFO\" thread=\"main\">");
+        add("  <log4j:Message><![CDATA[first");
+        add("<br/> </log4j:Eventually>");
+        add("last]]></log4j:Message>");
+        QCOMPARE(items.size(), 1);
+        add("</log4j:Event> after");
+        add("plain");
+        QCOMPARE(items.size(), 4);
+        QCOMPARE(std::get<LogParser::PlainText>(items[0]).message, "before ");
+        QCOMPARE(std::get<LogParser::LogEntry>(items[1]).message, "first\n<br/> </log4j:Eventually>\nlast");
+        QCOMPARE(std::get<LogParser::PlainText>(items[2]).message, " after");
+        QCOMPARE(std::get<LogParser::PlainText>(items[3]).message, "plain");
+    }
+
+    void events_invalid()
+    {
+        LogParser parser;
+        QList<LogParser::ParsedItem> items;
+        auto add = [&](const QString& line) {
+            parser.appendLine(line);
+            items.append(parser.parseAvailable());
+        };
+        // Control characters aren't allowed in XML. That must not hide the rest of the log.
+        add("<log4j:Event logger=\"a\" timestamp=\"1\" level=\"INFO\" thread=\"main\">");
+        add(QString("<log4j:Message><![CDATA[%1[31mred]]></log4j:Message>").arg(QChar(0x1b)));
+        add("</log4j:Event>");
+        add("plain");
+        QCOMPARE(items.size(), 2);
+        QCOMPARE(std::get<LogParser::PlainText>(items[1]).message, "plain");
+
+        // No logger
+        add("<log4j:Event timestamp=\"1\" level=\"INFO\" thread=\"main\"><log4j:Message>x</log4j:Message></log4j:Event>");
+        QVERIFY(parser.getError().has_value());
+        add("still there");
+        QVERIFY(!parser.getError().has_value());
+        QCOMPARE(items.size(), 3);
+
+        add("<log4j:Event logger=\"a\">");
+        QCOMPARE(items.size(), 3);
+        QCOMPARE(parser.takePartial(), "<log4j:Event logger=\"a\">");
+        add("end");
+        QCOMPARE(items.size(), 4);
+    }
+
     void guessLevel_timestampFormats()
     {
         QCOMPARE(LogParser::guessLevel("[21:16:07] [Server thread/WARN]: short timestamp", MessageLevel::Unknown), MessageLevel::Warning);

@@ -58,9 +58,6 @@ TexturePackPage::TexturePackPage(MinecraftInstance* instance, TexturePackFolderM
 
     auto* updateMenu = new QMenu(this);
 
-    auto* update = updateMenu->addAction(m_ui->actionUpdateItem->text());
-    connect(update, &QAction::triggered, this, &TexturePackPage::updateTexturePacks);
-
     updateMenu->addAction(m_ui->actionResetItemMetadata);
     connect(m_ui->actionResetItemMetadata, &QAction::triggered, this, &TexturePackPage::deleteTexturePackMetadata);
 
@@ -74,6 +71,7 @@ TexturePackPage::TexturePackPage(MinecraftInstance* instance, TexturePackFolderM
 
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionChangeVersion, m_ui->actionLockUpdates);
     m_ui->actionsToolbar->insertActionAfter(m_ui->actionLockUpdates, m_ui->actionUnlockUpdates);
+    m_ui->actionsToolbar->setPrimaryActions({ m_ui->actionDownloadItem, m_ui->actionUpdateItem, m_ui->actionAddItem });
 }
 
 void TexturePackPage::updateFrame(const QModelIndex& current)
@@ -96,9 +94,8 @@ void TexturePackPage::downloadDialogFinished(int result)
 {
     if (result != 0) {
         ConcurrentTask tasks("Download Texture Packs", APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt());
-        connect(&tasks, &Task::failed, this, [this](const QString& reason) {
-            CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
-        });
+        connect(&tasks, &Task::failed, this,
+                [this](const QString& reason) { CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show(); });
         connect(&tasks, &Task::succeeded, this, [this, &tasks]() {
             QStringList warnings = tasks.warnings();
             if (warnings.count()) {
@@ -115,6 +112,8 @@ void TexturePackPage::downloadDialogFinished(int result)
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 
@@ -173,9 +172,8 @@ void TexturePackPage::updateTexturePacks()
 
     if (updateDialog.exec() != 0) {
         ConcurrentTask tasks("Download Texture Packs", APPLICATION->settings()->get("NumberOfConcurrentDownloads").toInt());
-        connect(&tasks, &Task::failed, this, [this](const QString& reason) {
-            CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show();
-        });
+        connect(&tasks, &Task::failed, this,
+                [this](const QString& reason) { CustomMessageBox::selectable(this, tr("Error"), reason, QMessageBox::Critical)->show(); });
         connect(&tasks, &Task::succeeded, this, [this, &tasks]() {
             QStringList warnings = tasks.warnings();
             if (warnings.count()) {
@@ -188,6 +186,8 @@ void TexturePackPage::updateTexturePacks()
         }
 
         ProgressDialog loadDialog(this);
+        loadDialog.setWindowTitle(tr("Downloading…"));
+        loadDialog.hideNestedSteps();
         loadDialog.showSkipButton();
         loadDialog.execWithTask(&tasks);
 

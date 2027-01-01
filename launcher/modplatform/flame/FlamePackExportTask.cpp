@@ -69,7 +69,7 @@ void FlamePackExportTask::collectFiles()
     QCoreApplication::processEvents();
 
     m_files.clear();
-    if (!MMCZip::collectFileListRecursively(m_options.instance->gameRoot(), nullptr, &m_files, m_options.filter)) {
+    if (!MMCZip::collectFileListRecursively(m_options.instance->gameRoot(), nullptr, &m_files, m_options.filter, m_options.directoryFilter)) {
         emitFailed(tr("Could not search for files"));
         return;
     }

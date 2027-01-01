@@ -65,6 +65,9 @@ class ProgressDialog : public QDialog {
     int execWithTask(std::unique_ptr<Task>&& task);
     int execWithTask(std::unique_ptr<Task>& task);
 
+    /// Only show the tasks themselves, not the steps they consist of
+    void hideNestedSteps() { m_hideNestedSteps = true; }
+
     void hideSkipButton();
 
     void showSkipButton(const QString& label = tr("Abort"));
@@ -78,7 +81,7 @@ class ProgressDialog : public QDialog {
 
     void changeStatus(const QString& status);
     void changeProgress(qint64 current, qint64 total);
-    void changeStepProgress(TaskStepProgress const& task_progress);
+    void changeStepProgress(const TaskStepProgress& task_progress);
 
    private slots:
     void on_skipButton_clicked(bool checked);
@@ -89,15 +92,17 @@ class ProgressDialog : public QDialog {
 
    private:
     bool handleImmediateResult(QDialog::DialogCode& result);
-    void addTaskProgress(TaskStepProgress const& progress);
+    void addTaskProgress(const TaskStepProgress& progress);
 
    private:
     Ui::ProgressDialog* ui;
 
-    Task* m_task;
+    Task* m_task = nullptr;
 
     QList<QMetaObject::Connection> m_taskConnections;
 
     bool m_is_multi_step = false;
+    bool m_sized = false;
+    bool m_hideNestedSteps = false;
     QHash<QUuid, SubTaskProgressBar*> taskProgress;
 };

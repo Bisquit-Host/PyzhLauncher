@@ -39,6 +39,7 @@
 #include <java/JavaVersion.h>
 #include <QDir>
 #include <QProcess>
+#include <optional>
 
 #include "BaseInstance.h"
 #include "minecraft/launch/MinecraftTarget.h"
@@ -54,6 +55,18 @@ class ResourcePackFolderModel;
 class ShaderPackFolderModel;
 class TexturePackFolderModel;
 class WorldList;
+
+/// The bits of the component list that are shown in instance lists
+struct ComponentSummary {
+    QString minecraftVersion;
+    QString loaderName;
+    QString loaderVersion;
+
+    bool operator==(const ComponentSummary&) const = default;
+
+    /// Short, human readable form: "1.21.1 · Fabric"
+    QString toString() const;
+};
 
 class MinecraftInstance : public BaseInstance {
     Q_OBJECT
@@ -109,6 +122,11 @@ class MinecraftInstance : public BaseInstance {
     //////  Profile management //////
     PackProfile* getPackProfile() const;
 
+    /// Version information for display. Doesn't load or resolve the component list, so it's cheap enough to call while painting.
+    const ComponentSummary& componentSummary() const;
+    /// Re-read the summary if it has been requested before
+    void refreshComponentSummary();
+
     //////  Mod Lists  //////
     ModFolderModel* loaderModList();
     ModFolderModel* coreModList();
@@ -155,12 +173,21 @@ class MinecraftInstance : public BaseInstance {
 
     virtual JavaVersion getJavaVersion();
 
+   signals:
+    void componentSummaryChanged();
+
    protected:
     QMap<QString, QString> createCensorFilterFromSession(AuthSessionPtr session);
     QMap<QString, QString> makeProfileVarMapping(std::shared_ptr<LaunchProfile> profile) const;
 
+   private:
+    ComponentSummary readComponentSummary() const;
+
    protected:  // data
     std::unique_ptr<PackProfile> m_components;
+    mutable std::optional<ComponentSummary> m_componentSummary;
+    /// modification time of the file the summary was read from
+    mutable QDateTime m_componentSummaryTime;
     std::unique_ptr<ModFolderModel> m_loader_mod_list;
     std::unique_ptr<ModFolderModel> m_core_mod_list;
     std::unique_ptr<ModFolderModel> m_nil_mod_list;

@@ -233,6 +233,7 @@ class SettingsObject : public QObject {
 #endif
 
    protected:
-    bool m_suspendSave = false;
+    /// How many times saving has been suspended, as it can be nested
+    int m_suspendSave = 0;
     bool m_doSave = false;
 };

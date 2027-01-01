@@ -36,6 +36,8 @@
 #include "CustomCommands.h"
 #include "ui_CustomCommands.h"
 
+#include "ui/widgets/SettingsForm.h"
+
 CustomCommands::~CustomCommands()
 {
     delete ui;
@@ -44,7 +46,17 @@ CustomCommands::~CustomCommands()
 CustomCommands::CustomCommands(QWidget* parent) : QWidget(parent), ui(new Ui::CustomCommands)
 {
     ui->setupUi(this);
-    connect(ui->overrideCheckBox, &QCheckBox::toggled, ui->customCommandsWidget, &QWidget::setEnabled);
+
+    auto* form = new SettingsForm(this);
+    auto* section = form->addSection(QString());
+    section->addSwitch(ui->overrideCheckBox);
+    section = form->addSection(QString());
+    section->addRow(ui->labelPreLoadCmd, { ui->preLoadCmdTextBox });
+    section->addRow(ui->labelPreLaunchCmd, { ui->preLaunchCmdTextBox });
+    section->addRow(ui->labelWrapperCmd, { ui->wrapperCmdTextBox });
+    section->addRow(ui->labelPostExitCmd, { ui->postExitCmdTextBox });
+    section->addNote(ui->labelCustomCmdsDescription);
+    connect(ui->overrideCheckBox, &QCheckBox::toggled, section, &QWidget::setEnabled);
 }
 
 void CustomCommands::initialize(bool checkable,
@@ -57,6 +69,7 @@ void CustomCommands::initialize(bool checkable,
     ui->overrideCheckBox->setVisible(checkable);
     if (checkable) {
         ui->overrideCheckBox->setChecked(checked);
+        emit ui->overrideCheckBox->toggled(checked);
     }
     ui->preLoadCmdTextBox->setText(preLoad);
     ui->preLaunchCmdTextBox->setText(prelaunch);

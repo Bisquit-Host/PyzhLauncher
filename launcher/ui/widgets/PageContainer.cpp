@@ -45,15 +45,22 @@
 #include <QLineEdit>
 #include <QListView>
 #include <QPushButton>
+#include <QSet>
+#include <QShortcut>
 #include <QSortFilterProxyModel>
 #include <QStackedLayout>
 #include <QStyledItemDelegate>
+#include <QTabWidget>
 #include <QUrl>
 #include <utility>
 
 #include "settings/SettingsObject.h"
 
+#include "ui/MacWindow.h"
+#include "ui/widgets/AppBar.h"
 #include "ui/widgets/IconLabel.h"
+#include "ui/widgets/SettingsForm.h"
+#include "ui/widgets/SidebarPane.h"
 
 #include "Application.h"
 #include "DesktopServices.h"
@@ -62,13 +69,17 @@ class PageEntryFilterModel : public QSortFilterProxyModel {
    public:
     explicit PageEntryFilterModel(QObject* parent = nullptr) : QSortFilterProxyModel(parent) {}
 
+    bool filtered = false;
+    QSet<BasePage*> matching;
+
+    void update() { invalidateFilter(); }
+
    protected:
     bool filterAcceptsRow(int sourceRow, const QModelIndex& sourceParent) const override
     {
-        const QString pattern = filterRegularExpression().pattern();
         auto* const model = static_cast<PageModel*>(sourceModel());
         auto* const page = model->pages().at(sourceRow);
-        if (!page->shouldDisplay()) {
+        if (!page->shouldDisplay() || (filtered && !matching.contains(page))) {
             return false;
         }
         // Regular contents check, then check page-filter.
@@ -76,10 +87,10 @@ class PageEntryFilterModel : public QSortFilterProxyModel {
     }
 };
 
-PageContainer::PageContainer(BasePageProvider* pageProvider, QString defaultId, QWidget* parent)
-    : QWidget(parent), m_proxyModel(new PageEntryFilterModel(this)), m_model(new PageModel(this))
+PageContainer::PageContainer(BasePageProvider* pageProvider, QString defaultId, QWidget* parent, Style style)
+    : QWidget(parent), m_proxyModel(new PageEntryFilterModel(this)), m_model(new PageModel(this)), m_style(style)
 {
-    createUI();
+    style == Style::Window ? createWindowUI() : createUI();
     useSidebarStyle(true);
 
     int counter = 0;
@@ -87,6 +98,9 @@ PageContainer::PageContainer(BasePageProvider* pageProvider, QString defaultId, 
     for (auto* page : pages) {
         auto* widget = dynamic_cast<QWidget*>(page);
         widget->setParent(this);
+        if (style == Style::Window && !widget->property("fullBleed").toBool()) {
+            widget->setContentsMargins(20, 0, 20, 16);
+        }
         page->stackIndex = m_pageStack->addWidget(widget);
         page->listIndex = counter;
         page->setParentContainer(this);
@@ -161,16 +175,16 @@ void PageContainer::createUI()
     m_header = new QLabel();
 
     QFont headerLabelFont = m_header->font();
-    headerLabelFont.setBold(true);
+    headerLabelFont.setWeight(QFont::DemiBold);
     const int pointSize = headerLabelFont.pointSize();
     if (pointSize > 0) {
-        headerLabelFont.setPointSize(pointSize + 2);
+        headerLabelFont.setPointSize(pointSize + 5);
     }
     m_header->setFont(headerLabelFont);
 
     auto* headerHLayout = new QHBoxLayout;
     headerHLayout->addWidget(m_header);
-    headerHLayout->setContentsMargins(0, 6, 0, 0);
+    headerHLayout->setContentsMargins(2, 0, 0, 4);
 
     m_pageStack->setContentsMargins(0, 0, 0, 0);
     m_pageStack->addWidget(new QWidget(this));
@@ -180,14 +194,170 @@ void PageContainer::createUI()
     m_layout->addWidget(m_pageList, 0, 0, 3, 1);
     m_layout->addLayout(m_pageStack, 1, 1, 1, 1);
     m_layout->setColumnStretch(1, 4);
-    m_layout->setContentsMargins(0, 0, 0, 0);
+    m_layout->setContentsMargins(12, 12, 12, 12);
+    m_layout->setHorizontalSpacing(16);
+    m_layout->setVerticalSpacing(8);
     setLayout(m_layout);
+}
+
+void PageContainer::hideNavigation()
+{
+    Q_ASSERT(m_style == Style::Embedded);
+    m_pageList->hide();
+    hideHeader();
+    m_layout->setSpacing(0);
+}
+
+void PageContainer::hideHeader()
+{
+    Q_ASSERT(m_style == Style::Embedded);
+    m_header->hide();
+    m_layout->itemAtPosition(0, 1)->layout()->setContentsMargins(0, 0, 0, 0);
+    m_layout->setVerticalSpacing(0);
+}
+
+void PageContainer::createWindowUI()
+{
+    setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+    m_pageStack = new QStackedLayout;
+    m_pageStack->setContentsMargins(0, 0, 0, 0);
+    m_pageStack->addWidget(new QWidget(this));
+    m_pageList = new PageView;
+    m_header = new QLabel(this);
+    m_header->hide();
+
+    auto* layout = new QHBoxLayout(this);
+    layout->setContentsMargins(0, 0, 0, 0);
+    layout->setSpacing(0);
+
+    m_sidebar = new SidebarPane(this);
+    m_sidebar->setFixedWidth(216);
+    m_sidebarLayout = new QVBoxLayout(m_sidebar);
+    m_sidebarLayout->setContentsMargins(0, 0, 0, 8);
+    m_sidebarLayout->setSpacing(0);
+    if (MacWindow::hasUnifiedTitleBar(window())) {
+        auto* bar = new AppBar(m_sidebar);
+        bar->setHasWindowButtons(true);
+        m_sidebarLayout->addWidget(bar);
+    } else {
+        m_sidebarLayout->addSpacing(12);
+    }
+    auto* list = new QHBoxLayout();
+    list->setContentsMargins(10, 0, 11, 0);
+    list->addWidget(m_pageList);
+    m_sidebarLayout->addLayout(list, 1);
+    layout->addWidget(m_sidebar);
+
+    auto* content = new QWidget(this);
+    content->setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea, false);
+    content->setAutoFillBackground(true);
+    m_contentLayout = new QVBoxLayout(content);
+    m_contentLayout->setContentsMargins(0, 0, 0, 0);
+    m_contentLayout->setSpacing(0);
+    m_appBar = new AppBar(content);
+    m_appBar->setTitle({});
+    m_contentLayout->addWidget(m_appBar);
+    m_contentLayout->addLayout(m_pageStack, 1);
+    layout->addWidget(content, 1);
+
+    const auto addShortcut = [this](const QKeySequence& key, int step) {
+        connect(new QShortcut(key, this), &QShortcut::activated, this, [this, step] { selectNextPage(step); });
+    };
+    addShortcut(QKeySequence::NextChild, 1);
+    addShortcut(QKeySequence::PreviousChild, -1);
+#ifdef Q_OS_MACOS
+    addShortcut(QKeySequence("Meta+Tab"), 1);
+    addShortcut(QKeySequence("Meta+Shift+Tab"), -1);
+#endif
+}
+
+void PageContainer::setSidebarHeader(QWidget* header)
+{
+    Q_ASSERT(m_style == Style::Window);
+    m_sidebarLayout->insertWidget(1, header);
+}
+
+void PageContainer::enableSearch(const QString& placeholder)
+{
+    Q_ASSERT(m_style == Style::Window);
+    m_search = new QLineEdit(m_sidebar);
+    m_search->setPlaceholderText(placeholder);
+    m_search->setClearButtonEnabled(true);
+    m_search->addAction(UiKit::icon("search", UiKit::colors(palette()).muted), QLineEdit::LeadingPosition);
+    auto* row = new QHBoxLayout();
+    row->setContentsMargins(10, 0, 11, 10);
+    row->addWidget(m_search);
+    m_sidebarLayout->insertLayout(1, row);
+    connect(m_search, &QLineEdit::textChanged, this, &PageContainer::filterSettings);
+    connect(new QShortcut(QKeySequence::Find, this), &QShortcut::activated, m_search, [this] {
+        m_search->setFocus(Qt::ShortcutFocusReason);
+        m_search->selectAll();
+    });
+}
+
+void PageContainer::filterSettings(const QString& text)
+{
+    const auto term = text.trimmed();
+    auto* proxy = static_cast<PageEntryFilterModel*>(m_proxyModel);
+    proxy->filtered = !term.isEmpty();
+    proxy->matching.clear();
+    for (auto* page : m_model->pages()) {
+        auto* lazy = dynamic_cast<LazyPage*>(page);
+        auto* widget = dynamic_cast<QWidget*>(lazy ? lazy->page() : page);
+        // show everything if it's the page itself that was searched for
+        const bool nameMatches = page->displayName().contains(term, Qt::CaseInsensitive);
+        bool any = nameMatches;
+        QWidget* firstTab = nullptr;
+        for (auto* form : widget->findChildren<SettingsForm*>()) {
+            if (form->filter(nameMatches ? QString() : term)) {
+                any = true;
+                if (auto* tabs = widget->findChild<QTabWidget*>(); tabs && !firstTab) {
+                    for (int i = 0; i < tabs->count(); i++) {
+                        if (tabs->widget(i)->isAncestorOf(form)) {
+                            firstTab = tabs->widget(i);
+                        }
+                    }
+                }
+            }
+        }
+        if (firstTab && !term.isEmpty() && !nameMatches) {
+            widget->findChild<QTabWidget*>()->setCurrentWidget(firstTab);
+        }
+        if (any) {
+            proxy->matching.insert(page);
+        }
+    }
+    proxy->update();
+    if (!m_pageList->currentIndex().isValid() && proxy->rowCount() > 0) {
+        m_pageList->setCurrentIndex(proxy->index(0, 0));
+    }
+}
+
+void PageContainer::setSections(const QList<std::pair<QString, QStringList>>& sections)
+{
+    for (const auto& [title, ids] : sections) {
+        for (const auto& id : ids) {
+            m_model->m_sections.insert(id, title);
+        }
+    }
+    m_pageList->doItemsLayout();
+}
+
+void PageContainer::selectNextPage(int step)
+{
+    const int count = m_proxyModel->rowCount();
+    if (count > 0) {
+        m_pageList->setCurrentIndex(m_proxyModel->index((m_pageList->currentIndex().row() + step + count) % count, 0));
+    }
 }
 
 void PageContainer::retranslate()
 {
     if (m_currentPage) {
         m_header->setText(m_currentPage->displayName());
+        if (m_appBar) {
+            m_appBar->setTitle(m_currentPage->displayName());
+        }
     }
 
     for (auto* page : m_model->pages()) {
@@ -197,11 +367,19 @@ void PageContainer::retranslate()
 
 void PageContainer::addButtons(QWidget* buttons)
 {
+    if (m_contentLayout) {
+        m_contentLayout->addWidget(buttons);
+        return;
+    }
     m_layout->addWidget(buttons, 2, 1, 1, 2);
 }
 
 void PageContainer::addButtons(QLayout* buttons)
 {
+    if (m_contentLayout) {
+        m_contentLayout->addLayout(buttons);
+        return;
+    }
     m_layout->addLayout(buttons, 2, 1, 1, 2);
 }
 
@@ -226,6 +404,9 @@ void PageContainer::showPage(int row)
     if (m_currentPage) {
         m_pageStack->setCurrentIndex(m_currentPage->stackIndex);
         m_header->setText(m_currentPage->displayName());
+        if (m_appBar) {
+            m_appBar->setTitle(m_currentPage->displayName());
+        }
         m_currentPage->opened();
     } else {
         m_pageStack->setCurrentIndex(0);
@@ -246,12 +427,18 @@ void PageContainer::help()
 
 void PageContainer::currentChanged(const QModelIndex& current)
 {
-    int selectedIndex = current.isValid() ? m_proxyModel->mapToSource(current).row() : -1;
+    if (!current.isValid()) {
+        return;  // nothing matches the filter, keep showing the current page
+    }
+    int selectedIndex = m_proxyModel->mapToSource(current).row();
 
     Q_ASSERT(selectedIndex < m_model->pages().size() && selectedIndex >= 0);
 
     auto* selected = m_model->pages().at(selectedIndex);
     auto* previous = m_currentPage;
+    if (selected == previous) {
+        return;
+    }
 
     emit selectedPageChanged(previous, selected);
 

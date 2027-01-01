@@ -273,34 +273,37 @@ Result<> extractFile(QString fileCompressed, QString file, QString target)
     return f->writeFile(ext, target);
 }
 
-bool collectFileListRecursively(const QString& rootDir, const QString& subDir, QFileInfoList* files, FilterFileFunction excludeFilter)
+bool collectFileListRecursively(const QString& rootDir,
+                                const QString& subDir,
+                                QFileInfoList* files,
+                                FilterFileFunction excludeFilter,
+                                FilterFileFunction excludeDirectory)
 {
-    QDir rootDirectory(rootDir);
-    if (!rootDirectory.exists())
+    if (!QDir(rootDir).exists()) {
         return false;
-
-    QDir directory;
-    if (subDir == nullptr)
-        directory = rootDirectory;
-    else
-        directory = QDir(subDir);
-
-    if (!directory.exists())
+    }
+    const QDir directory(subDir == nullptr ? rootDir : subDir);
+    if (!directory.exists()) {
         return false;  // shouldn't ever happen
+    }
 
     // recurse directories
-    QFileInfoList entries = directory.entryInfoList(QDir::AllDirs | QDir::NoDotAndDotDot | QDir::Hidden);
+    const auto entries = directory.entryInfoList(QDir::AllDirs | QDir::Files | QDir::NoDotAndDotDot | QDir::Hidden, QDir::DirsFirst);
     for (const auto& e : entries) {
-        if (!collectFileListRecursively(rootDir, e.filePath(), files, excludeFilter))
+        if (!e.isDir()) {
+            break;
+        }
+        if (excludeDirectory && excludeDirectory(e)) {
+            continue;  // everything in it would be skipped as well
+        }
+        if (!collectFileListRecursively(rootDir, e.filePath(), files, excludeFilter, excludeDirectory)) {
             return false;
+        }
     }
 
     // collect files
-    entries = directory.entryInfoList(QDir::Files | QDir::Hidden);
     for (const auto& e : entries) {
-        if (excludeFilter && excludeFilter(e)) {
-            QString relativeFilePath = rootDirectory.relativeFilePath(e.absoluteFilePath());
-            qDebug() << "Skipping file" << relativeFilePath;
+        if (e.isDir() || (excludeFilter && excludeFilter(e))) {
             continue;
         }
 

@@ -41,6 +41,9 @@ class InstanceTask : public Task {
 
     QString originalInstanceID() const { return m_originalInstanceId; };
 
+    /// Files of the existing instance that aren't part of the new version, and aren't replaced by it either
+    QStringList obsoleteFiles(const QString& stagingPath, const QString& instancePath) const;
+
     QString modifiedName() const;
     QString originalName() const;
     QString name() const;
@@ -51,6 +54,8 @@ class InstanceTask : public Task {
 
    protected:
     void setOverride(bool override, const QString& instanceIdToOverride = {});
+    /// Replaces the same instance and the same files as a task that did the work for this one
+    void overrideLike(const InstanceTask& task);
 
     void scheduleToDelete(QWidget* parent, const QDir& dir, const QString& path, bool checkDisabled = false);
     void downloadFiles(MinecraftInstance* inst);

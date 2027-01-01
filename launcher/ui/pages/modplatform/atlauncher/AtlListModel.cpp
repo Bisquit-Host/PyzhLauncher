@@ -61,7 +61,7 @@ QVariant ListModel::data(const QModelIndex& index, int role) const
             if (m_logoMap.contains(pack.safeName)) {
                 return (m_logoMap.value(pack.safeName));
             }
-            auto icon = QIcon::fromTheme("atlauncher-placeholder");
+            auto icon = QIcon::fromTheme("package");
 
             auto url = QString(BuildConfig.ATL_DOWNLOAD_SERVER_URL + "launcher/images/%1").arg(pack.safeName);
             ((ListModel*)this)->requestLogo(pack.safeName, url);
@@ -113,6 +113,7 @@ void ListModel::requestFinished(QByteArray* responsePtr)
     // NOTE(TheKodeToad): moving the response out to avoid it from being destroyed by jobPtr.reset()
     QByteArray response = std::move(*responsePtr);
     jobPtr.reset();
+    emit requestEnded();
 
     auto doc = Json::requireDocument(response);
     if (!doc) {
@@ -160,6 +161,7 @@ void ListModel::requestFinished(QByteArray* responsePtr)
 void ListModel::requestFailed(QString reason)
 {
     jobPtr.reset();
+    emit requestEnded();
 }
 
 void ListModel::getLogo(const QString& logo, const QString& logoUrl, LogoCallback callback)

@@ -42,6 +42,7 @@
 
 #include "modplatform/ftb/FTBPackInstallTask.h"
 #include "ui/dialogs/NewInstanceDialog.h"
+#include "ui/pages/modplatform/PackBrowser.h"
 
 #include "Markdown.h"
 
@@ -73,6 +74,13 @@ FtbPage::FtbPage(NewInstanceDialog* dialog, QWidget* parent) : QWidget(parent), 
     connect(m_ui->versionSelectionBox, &QComboBox::currentTextChanged, this, &FtbPage::onVersionSelectionChanged);
 
     m_ui->packDescription->setMetaEntry("FTBPacks");
+    m_browser = new PackBrowser(this, { .search = m_ui->searchEdit,
+                                        .actions = { m_ui->sortByBox },
+                                        .views = { m_ui->packView },
+                                        .version = m_ui->versionSelectionBox,
+                                        .description = m_ui->packDescription,
+                                        .note = m_ui->label_2 });
+    connect(m_listModel, &Ftb::ListModel::requestEnded, m_browser, [this] { m_browser->setSearching(false); });
 }
 
 FtbPage::~FtbPage()
@@ -106,6 +114,7 @@ void FtbPage::retranslate()
 void FtbPage::openedImpl()
 {
     if (!m_initialised || m_listModel->wasAborted()) {
+        m_browser->setSearching(true);
         m_listModel->request();
         m_initialised = true;
     }
@@ -134,8 +143,12 @@ void FtbPage::suggestCurrent()
     for (auto art : m_selected.art) {
         if (art.type == "square") {
             auto editedLogoName = "ftb_" + m_selected.safeName;
-            m_listModel->getLogo(m_selected.safeName, art.url,
-                                 [this, editedLogoName](QString logo) { m_dialog->setSuggestedIconFromFile(logo, editedLogoName); });
+            m_listModel->getLogo(m_selected.safeName, art.url, [this, editedLogoName](QString logo) {
+                // it may have been loading for a while
+                if (isOpened && editedLogoName == "ftb_" + m_selected.safeName) {
+                    m_dialog->setSuggestedIconFromFile(logo, editedLogoName);
+                }
+            });
         }
     }
 }
@@ -165,8 +178,11 @@ void FtbPage::onSelectionChanged(QModelIndex first, QModelIndex /*second*/)
     auto vdata = m_filterModel->data(first, Qt::UserRole);
     m_selected = vdata.value<FTB::Modpack>();
 
-    QString output = markdownToHTML(m_selected.description.toUtf8());
-    m_ui->packDescription->setHtml(output);
+    ProjectHeader::Info info{ .name = m_selected.name, .authors = {}, .links = {} };
+    for (const auto& author : std::as_const(m_selected.authors)) {
+        info.authors.append({ .text = author.name, .url = author.website });
+    }
+    m_browser->showProject(info, markdownToHTML(m_selected.description.toUtf8()));
 
     // reverse foreach, so that the newest versions are first
     for (auto i = m_selected.versions.size(); i--;) {

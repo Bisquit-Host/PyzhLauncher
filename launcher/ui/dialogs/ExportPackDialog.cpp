@@ -180,7 +180,8 @@ void ExportPackDialog::done(int result)
         Task* task;
         if (m_provider == ModPlatform::ResourceProvider::MODRINTH) {
             task = new ModrinthPackExportTask(name, m_ui->version->text(), m_ui->summary->toPlainText(), m_ui->optionalFiles->isChecked(),
-                                              m_instance, output, std::bind(&FileIgnoreProxy::filterFile, m_proxy, std::placeholders::_1));
+                                              m_instance, output, std::bind(&FileIgnoreProxy::filterFile, m_proxy, std::placeholders::_1),
+                                              std::bind(&FileIgnoreProxy::filterDirectory, m_proxy, std::placeholders::_1));
         } else {
             FlamePackExportOptions options{};
 
@@ -191,6 +192,7 @@ void ExportPackDialog::done(int result)
             options.instance = m_instance;
             options.output = output;
             options.filter = std::bind(&FileIgnoreProxy::filterFile, m_proxy, std::placeholders::_1);
+            options.directoryFilter = std::bind(&FileIgnoreProxy::filterDirectory, m_proxy, std::placeholders::_1);
             options.recommendedRAM = m_ui->recommendedMemoryCheckBox->isChecked() ? m_ui->recommendedMemory->value() : 0;
 
             task = new FlamePackExportTask(std::move(options));

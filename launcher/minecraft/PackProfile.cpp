@@ -1010,7 +1010,9 @@ QString PackProfile::getComponentVersion(const QString& uid) const
 {
     const auto iter = d->componentIndex.find(uid);
     if (iter != d->componentIndex.end()) {
-        return (*iter)->getVersion();
+        // It isn't known to the component itself until its metadata has been loaded
+        const auto version = (*iter)->getVersion();
+        return version.isEmpty() ? (*iter)->m_version : version;
     }
     return QString();
 }

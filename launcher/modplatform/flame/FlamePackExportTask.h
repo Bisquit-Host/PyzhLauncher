@@ -32,6 +32,7 @@ struct FlamePackExportOptions {
     MinecraftInstance* instance;
     QString output;
     MMCZip::FilterFileFunction filter;
+    MMCZip::FilterFileFunction directoryFilter;
     int recommendedRAM;
 };
 

@@ -37,10 +37,13 @@
 #include "LoggedProcess.h"
 #include <QDebug>
 #include <QStringDecoder>
+#include <utility>
 #include "MessageLevel.h"
 
 LoggedProcess::LoggedProcess(const QStringConverter::Encoding output_codec, QObject* parent)
-    : QProcess(parent), m_err_decoder(output_codec), m_out_decoder(output_codec)
+    : QProcess(parent)
+    , m_err{ .decoder = QStringDecoder(output_codec), .leftover = {} }
+    , m_out{ .decoder = QStringDecoder(output_codec), .leftover = {} }
 {
     // QProcess has a strange interface... let's map a lot of those into a few.
     connect(this, &QProcess::readyReadStandardOutput, this, &LoggedProcess::on_stdOut);
@@ -57,37 +60,52 @@ LoggedProcess::~LoggedProcess()
     }
 }
 
-QStringList LoggedProcess::reprocess(const QByteArray& data, QStringDecoder& decoder)
+QStringList LoggedProcess::reprocess(const QByteArray& data, Stream& stream)
 {
-    QString str = decoder(data);
+    QString str = stream.decoder(data);
+    str.remove(QChar::CarriageReturn);
 
-    if (!m_leftover_line.isEmpty()) {
-        str.prepend(m_leftover_line);
-        m_leftover_line = "";
+    if (!str.contains(QChar::LineFeed)) {
+        stream.leftover.append(str);
+        return {};
     }
 
-    auto lines = str.remove(QChar::CarriageReturn).split(QChar::LineFeed);
-
-    m_leftover_line = lines.takeLast();
+    auto lines = str.split(QChar::LineFeed);
+    if (!stream.leftover.isEmpty()) {
+        lines.first() = std::move(stream.leftover) + lines.first();
+    }
+    stream.leftover = lines.takeLast();
     return lines;
 }
 
 void LoggedProcess::on_stdErr()
 {
-    auto lines = reprocess(readAllStandardError(), m_err_decoder);
-    emit log(lines, MessageLevel::StdErr);
+    if (const auto lines = reprocess(readAllStandardError(), m_err); !lines.isEmpty()) {
+        emit log(lines, MessageLevel::StdErr);
+    }
 }
 
 void LoggedProcess::on_stdOut()
 {
-    auto lines = reprocess(readAllStandardOutput(), m_out_decoder);
-    emit log(lines, MessageLevel::StdOut);
+    if (const auto lines = reprocess(readAllStandardOutput(), m_out); !lines.isEmpty()) {
+        emit log(lines, MessageLevel::StdOut);
+    }
 }
 
 void LoggedProcess::on_exit(int exit_code, QProcess::ExitStatus status)
 {
     // save the exit code
     m_exit_code = exit_code;
+
+    // The last line doesn't have to end with a line break, especially after a crash
+    on_stdErr();
+    on_stdOut();
+    if (!m_err.leftover.isEmpty()) {
+        emit log({ std::exchange(m_err.leftover, {}) }, MessageLevel::StdErr);
+    }
+    if (!m_out.leftover.isEmpty()) {
+        emit log({ std::exchange(m_out.leftover, {}) }, MessageLevel::StdOut);
+    }
 
     // based on state, send signals
     if (!m_is_aborting) {

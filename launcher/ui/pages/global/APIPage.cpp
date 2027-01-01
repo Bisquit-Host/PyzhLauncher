@@ -52,6 +52,7 @@
 #include "net/PasteUpload.h"
 #include "settings/SettingsObject.h"
 #include "tools/BaseProfiler.h"
+#include "ui/widgets/SettingsForm.h"
 
 APIPage::APIPage(QWidget* parent) : QWidget(parent), ui(new Ui::APIPage)
 {
@@ -86,6 +87,38 @@ APIPage::APIPage(QWidget* parent) : QWidget(parent), ui(new Ui::APIPage)
     ui->userAgentLineEdit->setPlaceholderText(BuildConfig.USER_AGENT);
 
     loadSettings();
+
+    auto* form = new SettingsForm(this);
+
+    auto* section = form->addSection(ui->groupBox_msa);
+    // the explanations are separate labels in the form
+    ui->msaClientIDLabel->setToolTip(ui->label_3->text());
+    ui->flameKeyLabel->setToolTip(ui->label_10->text());
+    ui->technicClientIDLabel->setToolTip(ui->label_11->text());
+    section->addRow(ui->msaClientIDLabel, { ui->msaClientID });
+    section->addRow(ui->flameKeyLabel, { ui->flameKey });
+    section->addRow(ui->modrinthTokenLabel, { ui->modrinthToken });
+    section->addRow(ui->technicClientIDLabel, { ui->technicClientID });
+    section->addSwitch(ui->FallbackMRBlockedMods);
+    section->addNote(ui->label_8);
+
+    section = form->addSection(ui->groupBox_paste);
+    section->addRow(ui->pasteServiceTypeLabel, { ui->pasteTypeComboBox });
+    section->addRow(ui->baseURLLabel, { ui->baseURLEntry });
+    section->addNote(ui->baseURLNote);
+
+    section = form->addSection(ui->groupBox_meta);
+    section->addWide(nullptr, ui->metaURL);
+    section->addNote(ui->label_6);
+    section = form->addSection(ui->groupBox_assets);
+    section->addWide(nullptr, ui->resourceURL);
+    section->addNote(ui->label_7);
+    section = form->addSection(ui->groupBox_fmllibs);
+    section->addWide(nullptr, ui->legacyFMLLibsURL);
+    section->addNote(ui->label);
+    section = form->addSection(ui->groupBox_ua);
+    section->addWide(nullptr, ui->userAgentLineEdit);
+    section->addNote(ui->userAgentLabel);
 
     resetBaseURLNote();
     connect(ui->pasteTypeComboBox, currentIndexChangedSignal, this, &APIPage::updateBaseURLNote);

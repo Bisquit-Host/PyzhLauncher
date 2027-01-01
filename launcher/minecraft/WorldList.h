@@ -15,6 +15,10 @@
 
 #pragma once
 
+#include <QThreadPool>
+#include <atomic>
+#include <memory>
+
 #include <QAbstractListModel>
 #include <QDir>
 #include <QList>
@@ -45,6 +49,7 @@ class WorldList : public QAbstractListModel {
     };
 
     WorldList(const QString& dir, BaseInstance* instance);
+    ~WorldList() override;
 
     QVariant data(const QModelIndex& index, int role = Qt::DisplayRole) const override;
 
@@ -105,6 +110,7 @@ class WorldList : public QAbstractListModel {
    private slots:
     void directoryChanged(const QString& path);
     void loadWorldsAsync();
+    void cancelLoading();
 
    signals:
     void changed();
@@ -115,4 +121,6 @@ class WorldList : public QAbstractListModel {
     bool m_isWatching;
     QDir m_dir;
     QList<World> m_worlds;
+    QThreadPool m_loadingPool;
+    std::shared_ptr<std::atomic_bool> m_loadingCancelled = std::make_shared<std::atomic_bool>(false);
 };

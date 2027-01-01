@@ -117,6 +117,7 @@ class ModFilterWidget : public QTabWidget {
    private:
     ModFilterWidget(MinecraftInstance* instance, bool extendedSupport, const ResourceAPI* api);
 
+    void arrange();
     void loadVersionList();
     void prepareBasicFilter();
     void selectInstanceVersion();

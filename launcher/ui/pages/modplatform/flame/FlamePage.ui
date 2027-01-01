@@ -19,7 +19,7 @@
       </font>
      </property>
      <property name="text">
-      <string>Note: CurseForge allows creators to block access to third-party tools like Prism Launcher. As such, you may need to manually download some mods to be able to install a modpack.</string>
+      <string>Note: CurseForge allows creators to block access to third-party tools like Pyzh Launcher. As such, you may need to manually download some mods to be able to install a modpack.</string>
      </property>
      <property name="alignment">
       <set>Qt::AlignCenter</set>
@@ -34,14 +34,14 @@
      <item>
       <widget class="QPushButton" name="filterButton">
        <property name="text">
-        <string>Filter options</string>
+        <string>Filters</string>
        </property>
       </widget>
      </item>
      <item>
       <widget class="QLineEdit" name="searchEdit">
        <property name="placeholderText">
-        <string>Search and filter...</string>
+        <string>Search for modpacks...</string>
        </property>
       </widget>
      </item>
@@ -63,8 +63,8 @@
       <property name="horizontalScrollBarPolicy">
        <enum>Qt::ScrollBarAlwaysOff</enum>
       </property>
-      <property name="alternatingRowColors">
-       <bool>true</bool>
+      <property name="frameShape">
+       <enum>QFrame::Shape::NoFrame</enum>
       </property>
       <property name="iconSize">
        <size>

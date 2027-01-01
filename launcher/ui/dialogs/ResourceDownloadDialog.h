@@ -34,6 +34,8 @@ class ModFolderModel;
 class PageContainer;
 class QVBoxLayout;
 class QDialogButtonBox;
+class QLabel;
+class QTabBar;
 class ResourceDownloadTask;
 class ResourceFolderModel;
 class ResourcePackFolderModel;
@@ -126,6 +128,10 @@ class ResourceDownloadDialog : public QDialog, public BasePageProvider {
 
     QDialogButtonBox m_buttons;
     QVBoxLayout m_verticalLayout;
+    QLabel* m_title = nullptr;
+    QTabBar* m_providers = nullptr;
+    QWidget* m_footer = nullptr;
+    QLabel* m_selection = nullptr;
 
     bool m_suppressInitialSearch = false;
     MinecraftInstance* m_instance = nullptr;

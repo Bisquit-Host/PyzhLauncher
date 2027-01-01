@@ -90,21 +90,21 @@
                </widget>
               </item>
               <item row="5" column="0" colspan="6">
-               <widget class="QCheckBox" name="quitAfterGameStopCheck">
+               <widget class="Switch" name="quitAfterGameStopCheck">
                 <property name="text">
                  <string>When the game window closes, quit the launcher</string>
                 </property>
                </widget>
               </item>
               <item row="0" column="0" colspan="6">
-               <widget class="QCheckBox" name="maximizedCheckBox">
+               <widget class="Switch" name="maximizedCheckBox">
                 <property name="text">
                  <string>Start Minecraft maximized</string>
                 </property>
                </widget>
               </item>
               <item row="4" column="0" colspan="6">
-               <widget class="QCheckBox" name="closeAfterLaunchCheck">
+               <widget class="Switch" name="closeAfterLaunchCheck">
                 <property name="text">
                  <string>When the game window opens, hide the launcher</string>
                 </property>
@@ -229,21 +229,21 @@
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_2">
               <item>
-               <widget class="QCheckBox" name="showConsoleCheck">
+               <widget class="Switch" name="showConsoleCheck">
                 <property name="text">
                  <string>When the game is launched, show the console window</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="showConsoleErrorCheck">
+               <widget class="Switch" name="showConsoleErrorCheck">
                 <property name="text">
                  <string>When the game crashes, show the console window</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="autoCloseConsoleCheck">
+               <widget class="Switch" name="autoCloseConsoleCheck">
                 <property name="text">
                  <string>When the game quits, hide the console window</string>
                 </property>
@@ -332,35 +332,35 @@ It is most likely you will need to change the path - please refer to the mod's w
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_10">
               <item>
-               <widget class="QCheckBox" name="showGameTime">
+               <widget class="Switch" name="showGameTime">
                 <property name="text">
                  <string>Show time spent &amp;playing instances</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="recordGameTime">
+               <widget class="Switch" name="recordGameTime">
                 <property name="text">
                  <string>&amp;Record time spent playing instances</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="countGameTime">
+               <widget class="Switch" name="countGameTime">
                 <property name="text">
                  <string>&amp;Count time playing this instance into total time played</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="showGlobalGameTime">
+               <widget class="Switch" name="showGlobalGameTime">
                 <property name="text">
                  <string>Show the &amp;total time played across instances</string>
                 </property>
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="showGameTimeWithoutDays">
+               <widget class="Switch" name="showGameTimeWithoutDays">
                 <property name="text">
                  <string>Always show durations in &amp;hours</string>
                 </property>
@@ -598,7 +598,7 @@ It is most likely you will need to change the path - please refer to the mod's w
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_17">
               <item>
-               <widget class="QCheckBox" name="onlineFixes">
+               <widget class="Switch" name="onlineFixes">
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Emulates usages of old online services which are no longer operating.&lt;/p&gt;&lt;p&gt;Current fixes include: skin and online mode support.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
@@ -629,7 +629,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                <set>Qt::AlignmentFlag::AlignLeading|Qt::AlignmentFlag::AlignLeft|Qt::AlignmentFlag::AlignVCenter</set>
               </property>
               <item row="1" column="0" colspan="2">
-               <widget class="QCheckBox" name="useNativeGLFWCheck">
+               <widget class="Switch" name="useNativeGLFWCheck">
                 <property name="text">
                  <string>Use system installation of GLFW</string>
                 </property>
@@ -669,7 +669,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                </spacer>
               </item>
               <item row="5" column="0" colspan="2">
-               <widget class="QCheckBox" name="useNativeOpenALCheck">
+               <widget class="Switch" name="useNativeOpenALCheck">
                 <property name="text">
                  <string>Use system installation of OpenAL</string>
                 </property>
@@ -709,7 +709,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                </spacer>
               </item>
               <item row="9" column="0" colspan="2">
-               <widget class="QCheckBox" name="useNativeSDLCheck">
+               <widget class="Switch" name="useNativeSDLCheck">
                 <property name="text">
                  <string>Use system installation of SDL</string>
                 </property>
@@ -751,7 +751,7 @@ It is most likely you will need to change the path - please refer to the mod's w
              </property>
              <layout class="QVBoxLayout" name="verticalLayout_13">
               <item>
-               <widget class="QCheckBox" name="enableFeralGamemodeCheck">
+               <widget class="Switch" name="enableFeralGamemodeCheck">
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enable Feral Interactive's GameMode, to potentially improve gaming performance.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
@@ -761,7 +761,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="enableMangoHud">
+               <widget class="Switch" name="enableMangoHud">
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Enable MangoHud's advanced performance overlay.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
@@ -771,7 +771,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="useDiscreteGpuCheck">
+               <widget class="Switch" name="useDiscreteGpuCheck">
                 <property name="toolTip">
                  <string>&lt;html&gt;&lt;head/&gt;&lt;body&gt;&lt;p&gt;Use the discrete GPU instead of the primary GPU.&lt;/p&gt;&lt;/body&gt;&lt;/html&gt;</string>
                 </property>
@@ -781,7 +781,7 @@ It is most likely you will need to change the path - please refer to the mod's w
                </widget>
               </item>
               <item>
-               <widget class="QCheckBox" name="useZink">
+               <widget class="Switch" name="useZink">
                 <property name="toolTip">
                  <string>Use Zink, a Mesa OpenGL driver that implements OpenGL on top of Vulkan. Performance may vary depending on the situation. Note: If no suitable Vulkan driver is found, software rendering will be used.</string>
                 </property>
@@ -849,6 +849,11 @@ It is most likely you will need to change the path - please refer to the mod's w
   </layout>
  </widget>
  <customwidgets>
+  <customwidget>
+   <class>Switch</class>
+   <extends>QCheckBox</extends>
+   <header>ui/widgets/SettingsForm.h</header>
+  </customwidget>
   <customwidget>
    <class>CustomCommands</class>
    <extends>QWidget</extends>

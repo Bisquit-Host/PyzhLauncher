@@ -61,11 +61,25 @@
 JavaPage::JavaPage(QWidget* parent) : QWidget(parent), ui(new Ui::JavaPage)
 {
     ui->setupUi(this);
+    setProperty("fullBleed", true);
+
+    // it scrolls on its own
+    ui->verticalLayout_2->replaceWidget(ui->generalScrollArea, ui->javaSettings);
+    ui->verticalLayout_2->setContentsMargins(0, 0, 0, 0);
+    ui->generalScrollArea->hide();
+    ui->verticalLayout->setContentsMargins(0, 0, 0, 0);
+    ui->management->setContentsMargins(20, 4, 20, 16);
 
     if (BuildConfig.JAVA_DOWNLOADER_ENABLED) {
-        ui->managedJavaList->initialize(new JavaInstallList(this, true));
-        ui->managedJavaList->setResizeOn(2);
-        ui->managedJavaList->selectCurrent();
+        // It's not needed for the settings, or for searching them
+        connect(
+            ui->tabWidget, &QTabWidget::currentChanged, this,
+            [this] {
+                ui->managedJavaList->initialize(new JavaInstallList(this, true));
+                ui->managedJavaList->setResizeOn(2);
+                ui->managedJavaList->selectCurrent();
+            },
+            Qt::SingleShotConnection);
         ui->managedJavaList->setEmptyString(tr("No managed Java versions are installed"));
         ui->managedJavaList->setEmptyErrorString(tr("Couldn't load the managed Java list!"));
     } else

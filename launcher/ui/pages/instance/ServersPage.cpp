@@ -39,6 +39,7 @@
 #include "Application.h"
 #include "ServerPingTask.h"
 #include "ui/dialogs/CustomMessageBox.h"
+#include "ui/widgets/EmptyHint.h"
 #include "ui_ServersPage.h"
 
 #include <FileSystem.h>
@@ -328,7 +329,7 @@ class ServersModel : public QAbstractListModel {
                         if (px.loadFromData(bytes))
                             return QIcon(px);
                     }
-                    return QIcon::fromTheme("unknown_server");
+                    return QIcon::fromTheme("server");
                 } else {
                     return QVariant();
                 }
@@ -571,10 +572,12 @@ class ServersModel : public QAbstractListModel {
 ServersPage::ServersPage(MinecraftInstance* inst, QWidget* parent) : QMainWindow(parent), ui(new Ui::ServersPage), m_inst(inst)
 {
     ui->setupUi(this);
+    ui->toolBar->setPrimaryActions({ ui->actionAdd, ui->actionJoin });
 
     m_model = new ServersModel(inst->gameRoot(), this);
     ui->serversView->setIconSize(QSize(64, 64));
     ui->serversView->setModel(m_model);
+    new EmptyHint(ui->serversView, tr("No servers yet"), tr("Add one to join it straight from here."));
     ui->serversView->setContextMenuPolicy(Qt::CustomContextMenu);
     connect(ui->serversView, &QTreeView::customContextMenuRequested, this, &ServersPage::ShowContextMenu);
     connect(ui->serversView, &QAbstractItemView::activated, this, [this](const QModelIndex& index) {

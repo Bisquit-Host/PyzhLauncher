@@ -119,7 +119,7 @@ void ModPage::setFilterWidget(ModFilterWidget* widget)
 
 void ModPage::filterMods()
 {
-    m_filterWidget->setHidden(!m_filterWidget->isHidden());
+    setFiltersVisible(m_filterWidget->isHidden());
 }
 
 void ModPage::triggerSearch()

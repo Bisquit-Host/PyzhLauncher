@@ -53,6 +53,7 @@
 AccountListPage::AccountListPage(QWidget* parent) : QMainWindow(parent), ui(new Ui::AccountListPage)
 {
     ui->setupUi(this);
+    ui->toolBar->setPrimaryActions({ ui->actionAddMicrosoft, ui->actionAddOffline, ui->actionManageSkins });
     ui->listView->setEmptyString(
         tr("Welcome!\n"
            "If you're new here, you can select the \"Add Microsoft\" button to link your Microsoft account."));

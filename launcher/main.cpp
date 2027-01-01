@@ -49,7 +49,7 @@ int main(int argc, char* argv[])
     console::WindowsConsoleGuard _consoleGuard;
 #endif
 
-    QPixmapCache::setCacheLimit(1024 * 20);
+    QPixmapCache::setCacheLimit(1024 * 64);
 
     // initialize Qt
     Application app(argc, argv);
@@ -61,14 +61,7 @@ int main(int argc, char* argv[])
             Q_INIT_RESOURCE(documents);
             Q_INIT_RESOURCE(prismlauncher);
 
-            Q_INIT_RESOURCE(pe_dark);
-            Q_INIT_RESOURCE(pe_light);
-            Q_INIT_RESOURCE(pe_blue);
-            Q_INIT_RESOURCE(pe_colored);
-            Q_INIT_RESOURCE(breeze_dark);
-            Q_INIT_RESOURCE(breeze_light);
-            Q_INIT_RESOURCE(flat);
-            Q_INIT_RESOURCE(flat_white);
+            Q_INIT_RESOURCE(pyzh);
 
             Q_INIT_RESOURCE(shaders);
             return app.exec();

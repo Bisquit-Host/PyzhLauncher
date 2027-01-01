@@ -231,18 +231,53 @@ ModFilterWidget::ModFilterWidget(MinecraftInstance* instance, bool extended, con
     setHidden(true);
     loadVersionList();
     prepareBasicFilter();
+    arrange();
+}
 
-    m_filter->openSource = false;
-    if (m_instance) {
-        m_filter->hideInstalled = false;
-        m_filter->side = ModPlatform::SideType::NoSide;  // or "both"
-        auto def = m_instance->getPackProfile()->getComponentVersion("net.minecraft");
-        m_filter->versions.emplace_back(def);
-        m_ui->versions->setCheckedItems({ def });
-        m_ui->version->setCurrentIndex(m_ui->version->findText(def));
-    } else {
-        m_ui->hideInstalled->hide();
+void ModFilterWidget::arrange()
+{
+    // the most useful ones first
+    auto* form = m_ui->verticalLayout;
+    form->setContentsMargins(2, 0, 14, 12);
+    form->setSpacing(6);
+    int position = 0;
+    for (QWidget* widget : { static_cast<QWidget*>(m_ui->hideInstalled), static_cast<QWidget*>(m_ui->openSource),
+                             static_cast<QWidget*>(m_ui->minecraftVersionGroup), static_cast<QWidget*>(m_ui->loaderGroup),
+                             static_cast<QWidget*>(m_ui->categoryGroup), static_cast<QWidget*>(m_ui->environmentGroup),
+                             static_cast<QWidget*>(m_ui->releaseGroup), static_cast<QWidget*>(m_ui->disclosureGroup) }) {
+        form->removeWidget(widget);
+        form->insertWidget(position++, widget);
+        if (widget == m_ui->openSource) {
+            form->insertSpacing(position++, 6);
+        }
     }
+
+    // it'd become the dialog's default button otherwise
+    m_ui->showMoreButton->setAutoDefault(false);
+
+    // plain headings instead of boxes, they'd only be boxes in a box
+    for (auto* group : findChildren<QGroupBox*>()) {
+        group->setFlat(true);
+        if (auto* layout = group->layout()) {
+            layout->setContentsMargins(0, 2, 0, 6);
+            layout->setSpacing(6);
+        }
+    }
+
+    // long texts must not make it wider than the panel
+    m_ui->showAllVersions->setText(tr("Include snapshots"));
+    m_ui->showAllVersions->setToolTip(tr("Allow selecting non-release versions"));
+    for (auto* combo : { static_cast<QComboBox*>(m_ui->versions), m_ui->version }) {
+        combo->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        combo->setMinimumContentsLength(8);
+    }
+    m_ui->label->setWordWrap(true);
+    m_ui->label->setForegroundRole(QPalette::PlaceholderText);
+    m_ui->scrollArea->setFrameShape(QFrame::NoFrame);
+    m_ui->scrollArea->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    m_ui->scrollArea->setMinimumWidth(0);
+    setMinimumWidth(200);
+    setMaximumWidth(260);
 }
 
 auto ModFilterWidget::getFilter() -> std::shared_ptr<Filter>
@@ -436,6 +471,8 @@ void ModFilterWidget::setCategories(const QList<ModPlatform::Category>& categori
 
     delete m_ui->categoryGroup->layout();
     auto* layout = new QVBoxLayout(m_ui->categoryGroup);
+    layout->setContentsMargins(0, 2, 0, 6);
+    layout->setSpacing(6);
 
     for (const auto& category : categories) {
         auto name = category.name;

@@ -35,14 +35,15 @@ class LogModel : public QAbstractListModel {
 
     enum Roles { LevelRole = Qt::UserRole };
 
-   private /* types */:
-    struct entry {
+    struct Entry {
         MessageLevel level = MessageLevel::Unknown;
         QString line;
     };
+    /// Replaces everything at once. If it's too much, the oldest lines are left out.
+    void setEntries(QList<Entry> entries);
 
    private: /* data */
-    QList<entry> m_content;
+    QList<Entry> m_content;
     int m_maxLines = 1000;
     // first line in the circular buffer
     int m_firstLine = 0;

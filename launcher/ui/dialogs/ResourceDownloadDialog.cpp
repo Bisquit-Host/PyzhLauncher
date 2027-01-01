@@ -20,7 +20,10 @@
 #include "ResourceDownloadDialog.h"
 #include <QList>
 
+#include <QLabel>
+#include <QPixmapCache>
 #include <QPushButton>
+#include <QTabBar>
 #include <algorithm>
 #include <utility>
 
@@ -48,6 +51,7 @@
 
 #include "modplatform/flame/FlameAPI.h"
 #include "modplatform/modrinth/ModrinthAPI.h"
+#include "ui/widgets/FlatButton.h"
 #include "ui/widgets/PageContainer.h"
 
 namespace ResourceDownload {
@@ -60,7 +64,7 @@ ResourceDownloadDialog::ResourceDownloadDialog(QWidget* parent,
                                                bool suppressInitialSearch)
     : QDialog(parent)
     , m_baseModel(baseModel)
-    , m_buttons(QDialogButtonBox::Help | QDialogButtonBox::Ok | QDialogButtonBox::Cancel)
+    , m_buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel)
     , m_verticalLayout(this)
     , m_suppressInitialSearch(suppressInitialSearch)
     , m_instance(instance)
@@ -69,30 +73,22 @@ ResourceDownloadDialog::ResourceDownloadDialog(QWidget* parent,
 {
     setObjectName(QStringLiteral("ResourceDownloadDialog"));
 
-    resize(static_cast<int>(std::max(0.5 * parent->width(), 400.0)), static_cast<int>(std::max(0.75 * parent->height(), 400.0)));
+    resize(static_cast<int>(std::max(0.85 * parent->width(), 1020.0)), static_cast<int>(std::max(0.9 * parent->height(), 700.0)));
 
     setWindowIcon(QIcon::fromTheme("new"));
 
-// small margins look ugly on macOS on modal windows
-#ifndef Q_OS_MACOS
-    m_buttons.setContentsMargins(0, 0, 6, 6);
-#endif
     // Bonk Qt over its stupid head and make sure it understands which button is the default one...
     // See: https://stackoverflow.com/questions/24556831/qbuttonbox-set-default-button
     auto* okButton = m_buttons.button(QDialogButtonBox::Ok);
     okButton->setEnabled(false);
     okButton->setDefault(true);
     okButton->setAutoDefault(true);
-    okButton->setText(tr("Review and confirm"));
+    okButton->setText(tr("Review and Download"));
     okButton->setShortcut(tr("Ctrl+Return"));
 
     auto* cancelButton = m_buttons.button(QDialogButtonBox::Cancel);
     cancelButton->setDefault(false);
     cancelButton->setAutoDefault(false);
-
-    auto* helpButton = m_buttons.button(QDialogButtonBox::Help);
-    helpButton->setDefault(false);
-    helpButton->setAutoDefault(false);
 
     setWindowModality(Qt::WindowModal);
 
@@ -134,18 +130,51 @@ void ResourceDownloadDialog::reject()
 // won't work with subclasses if we put it in this ctor.
 void ResourceDownloadDialog::initializeContainer()
 {
-// small margins look ugly on macOS on modal windows
-#ifndef Q_OS_MACOS
-    layout()->setContentsMargins(0, 0, 0, 0);
-#endif
+    m_verticalLayout.setContentsMargins(20, 18, 20, 18);
+    m_verticalLayout.setSpacing(12);
+
+    auto* header = new QHBoxLayout();
+    m_title = new QLabel(windowTitle(), this);
+    QFont font = m_title->font();
+    font.setWeight(QFont::DemiBold);
+    font.setPointSizeF(font.pointSizeF() + 4);
+    m_title->setFont(font);
+    m_title->setTextFormat(Qt::PlainText);
+    m_title->setContentsMargins(0, 0, 0, 8);  // the tabs have the same space below them
+    header->addWidget(m_title, 1);
+    m_providers = new QTabBar(this);
+    m_providers->setDrawBase(false);
+    m_providers->setExpanding(false);
+    for (auto* page : std::as_const(m_pages)) {
+        m_providers->setTabData(m_providers->addTab(page->displayName()), page->id());
+    }
+    m_providers->setVisible(m_pages.size() > 1);
+    header->addWidget(m_providers);
+    m_verticalLayout.addLayout(header);
 
     m_container = new PageContainer(this, {}, this);
     m_container->setSizePolicy(QSizePolicy::Policy::Preferred, QSizePolicy::Policy::Expanding);
     m_container->layout()->setContentsMargins(0, 0, 0, 0);
-    m_verticalLayout.addWidget(m_container);
+    m_container->hideNavigation();
+    m_verticalLayout.addWidget(m_container, 1);
 
-    m_container->addButtons(&m_buttons);
+    m_footer = new QWidget(this);
+    auto* footer = new QHBoxLayout(m_footer);
+    footer->setContentsMargins(0, 0, 0, 0);
+    footer->setSpacing(12);
+    auto* help = new FlatButton(FlatButton::Kind::Ghost, "help", {}, m_footer);
+    help->setToolTip(tr("Help"));
+    help->setAccessibleName(help->toolTip());
+    connect(help, &FlatButton::clicked, m_container, &PageContainer::help);
+    m_selection = new QLabel(m_footer);
+    m_selection->setForegroundRole(QPalette::PlaceholderText);
+    footer->addWidget(help);
+    footer->addWidget(m_selection, 1);
+    footer->addWidget(&m_buttons);
+    m_verticalLayout.addWidget(m_footer);
 
+    connect(m_providers, &QTabBar::currentChanged, this,
+            [this](int index) { m_container->selectPage(m_providers->tabData(index).toString()); });
     connect(m_container, &PageContainer::selectedPageChanged, this, &ResourceDownloadDialog::selectedPageChanged);
 }
 
@@ -158,15 +187,11 @@ void ResourceDownloadDialog::connectButtons()
 
     auto* cancelButton = m_buttons.button(QDialogButtonBox::Cancel);
     connect(cancelButton, &QPushButton::clicked, this, &ResourceDownloadDialog::reject);
-
-    auto* helpButton = m_buttons.button(QDialogButtonBox::Help);
-    connect(helpButton, &QPushButton::clicked, m_container, &PageContainer::help);
 }
 
 void ResourceDownloadDialog::confirm()
 {
-    auto* confirmDialog = ReviewMessageBox::create(this, tr("Confirm %1 to download").arg(resourcesString()));
-    confirmDialog->retranslateUi(resourcesString());
+    ReviewMessageBox confirmDialog(this);
 
     QHash<QString, GetModDependenciesTask::PackDependencyExtraInfo> dependencyExtraInfo;
     QStringList depNames;
@@ -193,9 +218,8 @@ void ResourceDownloadDialog::confirm()
         progressDialog.setWindowTitle(tr("Checking for dependencies..."));
         auto ret = progressDialog.execWithTask(task.get());
 
-        // If the dialog was skipped / some download error happened
+        // If it was aborted or failed, go back to the selection instead of losing it
         if (ret == QDialog::DialogCode::Rejected) {
-            QMetaObject::invokeMethod(this, "reject", Qt::QueuedConnection);
             return;
         }
         dependencyExtraInfo = task->getExtraInfo();
@@ -212,18 +236,29 @@ void ResourceDownloadDialog::confirm()
     });
     for (auto& task : selected) {
         auto extraInfo = dependencyExtraInfo.value(task->getPack()->addonId.toString());
-        confirmDialog->appendResource({
-            .name = task->getName(),
-            .filename = task->getFilename(),
-            .provider = ModPlatform::ProviderCapabilities::name(task->getProvider()),
-            .required_by = extraInfo.requiredByNames,
-            .version_type = task->getVersion().versionType.toString(),
-            .enabled = !extraInfo.maybeInstalled,
-        });
+        const auto pack = task->getPack();
+        ReviewMessageBox::Item item;
+        item.name = task->getName();
+        item.detail =
+            extraInfo.requiredByNames.isEmpty() ? task->getFilename() : tr("Required by %1").arg(extraInfo.requiredByNames.join(", "));
+        item.toolTip = task->getFilename();
+        item.requiredBy = extraInfo.requiredByNames;
+        if (const auto type = task->getVersion().versionType; type.isValid() && type != ModPlatform::IndexedVersionType::Release) {
+            item.badge = type.toString();
+        }
+        if (extraInfo.maybeInstalled) {
+            item.enabled = false;
+            item.toolTip = tr("Not selected because it may be installed already.");
+        }
+        // it's still there if it was visible in the list
+        if (QPixmap pixmap; QPixmapCache::find(pack->logoUrl, &pixmap)) {
+            item.icon = QIcon(pixmap);
+        }
+        confirmDialog.addItem(std::move(item));
     }
 
-    if (confirmDialog->exec() != 0) {
-        auto deselected = confirmDialog->deselectedResources();
+    if (confirmDialog.exec() != 0) {
+        auto deselected = confirmDialog.deselectedResources();
         for (auto* page : m_container->getPages()) {
             auto* res = static_cast<ResourcePage*>(page);
             for (const auto& name : deselected) {
@@ -300,12 +335,9 @@ void ResourceDownloadDialog::removeResource(const QString& packName)
 
 void ResourceDownloadDialog::setButtonStatus()
 {
-    auto selected = false;
-    for (auto* page : m_container->getPages()) {
-        auto* res = static_cast<ResourcePage*>(page);
-        selected = selected || res->hasSelectedPacks();
-    }
-    m_buttons.button(QDialogButtonBox::Ok)->setEnabled(selected);
+    const int count = static_cast<int>(getTasks().size());
+    m_buttons.button(QDialogButtonBox::Ok)->setEnabled(count > 0);
+    m_selection->setText(count > 0 ? tr("%n selected", "number of mods that will be downloaded", count) : QString());
 }
 
 QList<ResourceDownloadDialog::DownloadTaskPtr> ResourceDownloadDialog::getTasks()
@@ -320,6 +352,12 @@ QList<ResourceDownloadDialog::DownloadTaskPtr> ResourceDownloadDialog::getTasks(
 
 void ResourceDownloadDialog::selectedPageChanged(BasePage* previous, BasePage* selected)
 {
+    for (int i = 0; i < m_providers->count(); i++) {
+        if (m_providers->tabData(i).toString() == selected->id()) {
+            m_providers->setCurrentIndex(i);
+        }
+    }
+
     // If previous is null (first selection), nothing to sync
     if (!previous) {
         return;
@@ -349,8 +387,9 @@ void ResourceDownloadDialog::setResourceMetadata(const std::shared_ptr<Metadata:
     }
 
     setWindowTitle(tr("Change %1 version").arg(meta->name));
-    m_container->hidePageList();
-    m_buttons.hide();
+    m_title->setText(windowTitle());
+    m_providers->hide();
+    m_footer->hide();
     auto* page = selectedPage();
     page->openProject(meta->projectId);
 }

@@ -61,7 +61,10 @@ class ConcurrentTask : public Task {
     bool canAbort() const override { return true; }
 
     inline auto isMultiStep() const -> bool override { return totalSize() > 1; }
+    unsigned int totalSize() const { return static_cast<unsigned int>(m_queue.size() + m_doing.size() + m_done.size()); }
     auto getStepProgress() const -> TaskStepProgressList override;
+    /// Whether it's one of the current tasks itself, instead of a part of them
+    bool isOwnStep(const QUuid& uid) const { return m_task_progress.contains(uid); }
 
     //! Adds a task to execute in this ConcurrentTask
     void addTask(Task::Ptr task);
@@ -88,7 +91,6 @@ class ConcurrentTask : public Task {
 
    protected:
     // NOTE: This is not thread-safe.
-    unsigned int totalSize() const { return static_cast<unsigned int>(m_queue.size() + m_doing.size() + m_done.size()); }
 
     virtual void updateState();
 

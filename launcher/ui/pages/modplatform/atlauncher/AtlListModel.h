@@ -49,6 +49,9 @@ class ListModel : public QAbstractListModel {
     void logoFailed(QString logo);
     void logoLoaded(QString logo, QIcon out);
 
+   signals:
+    void requestEnded();
+
    private:
     void requestLogo(QString file, QString url);
 

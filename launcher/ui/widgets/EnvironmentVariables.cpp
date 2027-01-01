@@ -23,6 +23,8 @@
 #include "ui/dialogs/CustomMessageBox.h"
 #include "ui_EnvironmentVariables.h"
 
+#include "ui/widgets/SettingsForm.h"
+
 EnvironmentVariables::EnvironmentVariables(QWidget* parent) : QWidget(parent), ui(new Ui::EnvironmentVariables)
 {
     ui->setupUi(this);
@@ -51,7 +53,14 @@ EnvironmentVariables::EnvironmentVariables(QWidget* parent) : QWidget(parent), u
 
     connect(ui->clear, &QPushButton::clicked, this, [this] { ui->list->clear(); });
 
-    connect(ui->overrideCheckBox, &QCheckBox::toggled, ui->settingsWidget, &QWidget::setEnabled);
+    auto* form = new SettingsForm(this);
+    auto* section = form->addSection(QString());
+    section->addSwitch(ui->overrideCheckBox);
+    section = form->addSection(QString());
+    ui->list->setMinimumHeight(260);
+    section->addWide(nullptr, ui->list);
+    section->addRow(nullptr, { ui->add, ui->remove, ui->clear });
+    connect(ui->overrideCheckBox, &QCheckBox::toggled, section, &QWidget::setEnabled);
 }
 
 EnvironmentVariables::~EnvironmentVariables()
@@ -64,6 +73,7 @@ void EnvironmentVariables::initialize(bool instance, bool override, const QMap<Q
     // update widgets to settings
     ui->overrideCheckBox->setVisible(instance);
     ui->overrideCheckBox->setChecked(override);
+    emit ui->overrideCheckBox->toggled(override);
 
     // populate
     ui->list->clear();

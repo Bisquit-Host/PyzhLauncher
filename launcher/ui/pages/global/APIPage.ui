@@ -380,7 +380,7 @@
            </widget>
           </item>
           <item>
-           <widget class="QCheckBox" name="FallbackMRBlockedMods">
+           <widget class="Switch" name="FallbackMRBlockedMods">
             <property name="text">
              <string>Enable fallback to Modrinth for blocked mods</string>
             </property>
@@ -403,7 +403,7 @@
            </spacer>
           </item>
           <item>
-           <widget class="QLabel" name="label_12">
+           <widget class="QLabel" name="technicClientIDLabel">
             <property name="text">
              <string>&amp;Technic</string>
             </property>
@@ -451,6 +451,13 @@
    </item>
   </layout>
  </widget>
+ <customwidgets>
+  <customwidget>
+   <class>Switch</class>
+   <extends>QCheckBox</extends>
+   <header>ui/widgets/SettingsForm.h</header>
+  </customwidget>
+ </customwidgets>
  <resources/>
  <connections/>
 </ui>

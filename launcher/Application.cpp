@@ -51,6 +51,7 @@
 #include "tools/GenericProfiler.h"
 #include "ui/InstanceWindow.h"
 #include "ui/MainWindow.h"
+#include "ui/MessageBoxFilter.h"
 #include "ui/ToolTipFilter.h"
 #include "ui/ViewLogWindow.h"
 
@@ -74,11 +75,11 @@
 #include "ui/setupwizard/LoginWizardPage.h"
 #include "ui/setupwizard/PasteWizardPage.h"
 #include "ui/setupwizard/SetupWizard.h"
-#include "ui/setupwizard/ThemeWizardPage.h"
 
 #include "ui/dialogs/CustomMessageBox.h"
 
-#include "ui/pagedialog/PageDialog.h"
+#include "ui/PixelScrollFilter.h"
+#include "ui/SettingsWindow.h"
 
 #include "ui/themes/ThemeManager.h"
 
@@ -98,6 +99,9 @@
 #include <QIcon>
 #include <QLibraryInfo>
 #include <QList>
+#include <QMutex>
+#include <QUuid>
+#include <QThreadPool>
 #include <QNetworkAccessManager>
 #include <QStringList>
 #include <QStringLiteral>
@@ -237,8 +241,27 @@ void appDebugOutput(QtMsgType type, const QMessageLogContext& context, const QSt
     }
 
     QString out = qFormatLogMessage(type, context, msg);
-    if (APPLICATION->logModel) {
-        APPLICATION->logModel->append(MessageLevel::fromQtMsgType(type), out);
+    // Messages come from all threads, but the model belongs to the one of the interface
+    static QMutex s_waitingMutex;
+    static QList<LogModel::Entry> s_waiting;
+    if (auto* model = APPLICATION->logModel.get()) {
+        const QMutexLocker waitingLock(&s_waitingMutex);
+        s_waiting.append({ .level = MessageLevel::fromQtMsgType(type), .line = out });
+        if (s_waiting.size() == 1) {
+            QMetaObject::invokeMethod(
+                model,
+                [model] {
+                    QList<LogModel::Entry> entries;
+                    {
+                        const QMutexLocker lock(&s_waitingMutex);
+                        entries.swap(s_waiting);
+                    }
+                    for (const auto& entry : std::as_const(entries)) {
+                        model->append(entry.level, entry.line);
+                    }
+                },
+                Qt::QueuedConnection);
+        }
     }
 
     out += QChar::LineFeed;
@@ -645,7 +668,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings.reset(new INISettingsObject({ BuildConfig.LAUNCHER_CONFIGFILE, "polymc.cfg", "multimc.cfg" }, this));
 
         // Theming
-        m_settings->registerSetting("IconTheme", QString());
+        m_settings->registerSetting("Appearance", QString());
+        // Not used any more, see ThemeManager::appearance
         m_settings->registerSetting("ApplicationTheme", QString());
         m_settings->registerSetting("BackgroundCat", QString("kitteh"));
 
@@ -677,7 +701,6 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         consoleFont.setFixedPitch(true);
         QFontInfo consoleFontInfo(consoleFont);
         QString resolvedDefaultMonospace = consoleFontInfo.family();
-        QFont resolvedFont(resolvedDefaultMonospace);
         qDebug().nospace() << "Detected default console font: " << resolvedDefaultMonospace
                            << ", substitutions: " << QFont::substitutions().join(',');
 
@@ -813,9 +836,10 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("CatOpacity", 100);
         m_settings->registerSetting("CatFit", "fit");
 
-        m_settings->registerSetting("StatusBarVisible", true);
-
-        m_settings->registerSetting("ToolbarsLocked", false);
+        // Main window
+        m_settings->registerSetting("SidebarVisible", true);
+        m_settings->registerSetting("DetailsPanelVisible", true);
+        m_settings->registerSetting("DismissedNews", QString());
 
         // Instance
         m_settings->registerSetting("InstSortMode", "Name");
@@ -824,10 +848,8 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         m_settings->registerSetting("SelectedInstance", QString());
 
         // Window state and geometry
-        m_settings->registerSetting("MainWindowState", "");
         m_settings->registerSetting("MainWindowGeometry", "");
 
-        m_settings->registerSetting("ConsoleWindowState", "");
         m_settings->registerSetting("ConsoleWindowGeometry", "");
 
         m_settings->registerSetting("SettingsGeometry", "");
@@ -919,15 +941,22 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
         // Init page provider
         {
             m_globalSettingsProvider = std::make_unique<GenericPageProvider>("");
-            m_globalSettingsProvider->addPage<LauncherPage>();
-            m_globalSettingsProvider->addPage<LanguagePage>();
-            m_globalSettingsProvider->addPage<AppearancePage>();
-            m_globalSettingsProvider->addPage<MinecraftPage>();
-            m_globalSettingsProvider->addPage<JavaPage>();
-            m_globalSettingsProvider->addPage<AccountListPage>();
-            m_globalSettingsProvider->addPage<APIPage>();
-            m_globalSettingsProvider->addPage<ExternalToolsPage>();
-            m_globalSettingsProvider->addPage<ProxyPage>();
+            m_globalSettingsProvider->addPage<LauncherPage>(
+                { "launcher-settings", [] { return LauncherPage::tr("General"); }, "settings", "Launcher-settings" });
+            m_globalSettingsProvider->addPage<LanguagePage>(
+                { "language-settings", [] { return LanguagePage::tr("Language"); }, "language", "Language-settings" });
+            m_globalSettingsProvider->addPage<AppearancePage>(
+                { "appearance-settings", [] { return AppearancePage::tr("Appearance"); }, "appearance", "Launcher-settings" });
+            m_globalSettingsProvider->addPage<MinecraftPage>(
+                { "minecraft-settings", [] { return MinecraftPage::tr("Minecraft"); }, "minecraft", "Minecraft-settings" });
+            m_globalSettingsProvider->addPage<JavaPage>({ "java-settings", [] { return JavaPage::tr("Java"); }, "java", "Java-settings" });
+            m_globalSettingsProvider->addPage<AccountListPage>(
+                { "accounts", [] { return AccountListPage::tr("Accounts"); }, "accounts", "getting-started/adding-an-account" });
+            m_globalSettingsProvider->addPage<APIPage>({ "apis", [] { return APIPage::tr("Services"); }, "worlds", "APIs" });
+            m_globalSettingsProvider->addPage<ExternalToolsPage>(
+                { "external-tools", [] { return ExternalToolsPage::tr("Tools"); }, "externaltools", "Tools" });
+            m_globalSettingsProvider->addPage<ProxyPage>(
+                { "proxy-settings", [] { return ProxyPage::tr("Proxy"); }, "proxy", "Proxy-settings" });
         }
 
         qInfo() << "<> Settings loaded.";
@@ -1225,10 +1254,14 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv)
     if (qgetenv("XDG_CURRENT_DESKTOP") == "gamescope") {
         installEventFilter(new ToolTipFilter);
     }
+#ifdef Q_OS_MACOS
+    installEventFilter(new MessageBoxFilter(this));
+#endif
+    installEventFilter(new PixelScrollFilter(this));
 
     // the setup wizard applies the selected theme itself before it is shown
     if (!createSetupWizard()) {
-        m_themeManager->applyCurrentlySelectedTheme(true);
+        m_themeManager->applyAppearance();
     }
     performMainStartupAction();
 }
@@ -1257,36 +1290,10 @@ bool Application::createSetupWizard()
                    !settings()->get("AutomaticJavaSwitch").toBool() && !settings()->get("UserAskedAboutAutomaticJavaDownload").toBool();
     bool languageRequired = settings()->get("Language").toString().isEmpty();
     bool pasteInterventionRequired = settings()->get("PastebinURL") != "";
-    bool validWidgets = m_themeManager->isValidApplicationTheme(settings()->get("ApplicationTheme").toString());
-    bool validIcons = m_themeManager->isValidIconTheme(settings()->get("IconTheme").toString());
     bool login = !m_accounts->anyAccountIsValid() && (capabilities().testAnyFlags(Application::SupportsMSA));
-    bool themeInterventionRequired = !validWidgets || !validIcons;
-    bool wizardRequired = javaRequired || languageRequired || pasteInterventionRequired || themeInterventionRequired || askjava || login;
+    bool wizardRequired = javaRequired || languageRequired || pasteInterventionRequired || askjava || login;
     if (wizardRequired) {
-        const bool darkMode = QGuiApplication::styleHints()->colorScheme() == Qt::ColorScheme::Dark;
-        // set default theme after going into theme wizard
-        if (!validIcons) {
-            QString defaultIconTheme;
-            if (QApplication::style()->name() == "breeze") {
-                defaultIconTheme = darkMode ? "breeze_dark" : "breeze_light";
-            } else {
-                defaultIconTheme = darkMode ? "flat_white" : "flat";
-            }
-
-            settings()->set("IconTheme", defaultIconTheme);
-        }
-        if (!validWidgets) {
-#if defined(Q_OS_LINUX)
-            const QString style = "system";
-#else
-            const QString style = darkMode ? QStringLiteral("dark") : QStringLiteral("bright");
-
-#endif
-
-            settings()->set("ApplicationTheme", style);
-        }
-
-        m_themeManager->applyCurrentlySelectedTheme(true);
+        m_themeManager->applyAppearance();
 
         SetupWizard setupWizard;
         if (languageRequired) {
@@ -1301,10 +1308,6 @@ bool Application::createSetupWizard()
 
         if (pasteInterventionRequired) {
             setupWizard.addPage(new PasteWizardPage(&setupWizard));
-        }
-
-        if (themeInterventionRequired) {
-            setupWizard.addPage(new ThemeWizardPage(&setupWizard));
         }
 
         if (login) {
@@ -1425,8 +1428,14 @@ void Application::performMainStartupAction()
 
     {  // delete instances tmp dirctory
         auto instDir = m_settings->get("InstanceDir").toString();
-        const QString tempRoot = FS::PathCombine(instDir, ".tmp");
-        FS::deletePath(tempRoot);
+        // There can be a lot in it, so only move it out of the way for now
+        QDir(instDir).rename(".tmp", ".tmp-old-" + QUuid::createUuid().toString(QUuid::WithoutBraces));
+        QThreadPool::globalInstance()->start([instDir = QDir(instDir).absolutePath()] {
+            const auto old = QDir(instDir).entryInfoList({ ".tmp-old-*" }, QDir::Dirs | QDir::Hidden | QDir::NoSymLinks);
+            for (const auto& folder : old) {
+                FS::deletePath(folder.absoluteFilePath());
+            }
+        });
     }
 
     if (!m_urlsToImport.isEmpty()) {
@@ -1674,18 +1683,32 @@ void Application::controllerFinished()
     }
 }
 
-void Application::ShowGlobalSettings(class QWidget* parent, QString openPage)
+void Application::ShowGlobalSettings([[maybe_unused]] class QWidget* parent, QString openPage, bool wait)
 {
     if (!m_globalSettingsProvider) {
         return;
     }
-    m_globalSettingsProvider->setDialogTitle(tr("Settings"));
-    emit globalSettingsAboutToOpen();
-    {
-        SettingsObject::Lock lock(APPLICATION->settings());
-        PageDialog dlg(m_globalSettingsProvider.get(), std::move(openPage), parent);
-        connect(&dlg, &PageDialog::applied, this, &Application::globalSettingsApplied);
-        dlg.exec();
+    if (m_settingsWindow) {
+        m_settingsWindow->setWindowState(m_settingsWindow->windowState() & ~Qt::WindowMinimized);
+        m_settingsWindow->raise();
+        m_settingsWindow->activateWindow();
+    } else {
+        emit globalSettingsAboutToOpen();
+        m_settingsWindow = new SettingsWindow(m_globalSettingsProvider.get());
+        connect(m_settingsWindow, &SettingsWindow::applied, this, &Application::globalSettingsApplied);
+        connect(m_settingsWindow, &SettingsWindow::closed, this, [this] {
+            m_settingsWindow = nullptr;
+            on_windowClose();
+        });
+        m_openWindows++;
+    }
+    m_settingsWindow->selectPage(openPage);
+    m_settingsWindow->show();
+
+    if (wait) {
+        QEventLoop loop;
+        connect(m_settingsWindow, &SettingsWindow::closed, &loop, &QEventLoop::quit);
+        loop.exec();
     }
 }
 
@@ -1697,7 +1720,6 @@ MainWindow* Application::showMainWindow(bool minimized)
         m_mainWindow->activateWindow();
     } else {
         m_mainWindow = new MainWindow();
-        m_mainWindow->restoreState(QByteArray::fromBase64(APPLICATION->settings()->get("MainWindowState").toString().toUtf8()));
         m_mainWindow->restoreGeometry(QByteArray::fromBase64(APPLICATION->settings()->get("MainWindowGeometry").toString().toUtf8()));
 
         if (minimized) {

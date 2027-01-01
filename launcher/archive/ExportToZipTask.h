@@ -23,7 +23,7 @@
 #include <QFutureWatcher>
 
 #include "Result.h"
-#include "archive/ArchiveWriter.h"
+#include "archive/ParallelZipWriter.h"
 #include "tasks/Task.h"
 
 namespace MMCZip {
@@ -57,7 +57,7 @@ class ExportToZipTask : public Task {
 
    private:
     QString m_outputPath;
-    ArchiveWriter m_output;
+    ParallelZipWriter m_output;
     QDir m_dir;
     QFileInfoList m_files;
     QString m_destinationPrefix;

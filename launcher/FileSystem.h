@@ -165,6 +165,13 @@ class copy : public QObject {
     QDir m_dst;
     qsizetype m_copied{};
     QStringList m_failedPaths;
+
+    struct PlannedFile {
+        QString src;
+        QString dst;  ///< relative
+    };
+    QList<PlannedFile> m_plan;
+    QString m_plannedOffset;
 };
 
 struct LinkPair {
@@ -391,6 +398,11 @@ QString getApplicationsDir();
 // Overrides one folder with the contents of another, preserving items exclusive to the first folder
 // Equivalent to doing QDir::rename, but allowing for overrides
 bool overrideFolder(const QString& overwrittenPath, const QString& overridePath);
+
+/**
+ * Like overrideFolder(), but moves the files. The source is gone if it was successful, and contains what's left otherwise.
+ */
+bool moveIntoFolder(const QString& destination, const QString& source);
 
 /**
  * Creates a shortcut to the specified target file at the specified destination path.

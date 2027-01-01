@@ -19,6 +19,7 @@ class ResourcePage;
 }
 
 class BaseInstance;
+class EmptyHint;
 
 namespace ResourceDownload {
 
@@ -75,6 +76,7 @@ class ResourcePage : public QWidget, public BasePage {
     auto getSearchTerm() const -> QString;
     /** Programatically set the term in the search bar. */
     void setSearchTerm(const QString&);
+    void setFiltersVisible(bool visible);
 
     bool setCurrentPack(ModPlatform::IndexedPack::Ptr);
     auto getCurrentPack() const -> ModPlatform::IndexedPack::Ptr;
@@ -126,6 +128,9 @@ class ResourcePage : public QWidget, public BasePage {
 
     void openUrl(QUrl);
 
+    void updateHeader();
+    void updateDetailsVisible();
+    void searchStateChanged(bool searching);
     void refreshVersionComboBox();
     void restoreSelectedVersion(const ModPlatform::IndexedPack::Ptr& currentPack);
 
@@ -140,7 +145,9 @@ class ResourcePage : public QWidget, public BasePage {
 
     int m_selectedVersionIndex = -1;
 
+    /// On top of the list, so that nothing moves when it's shown
     ProgressWidget m_fetchProgress;
+    EmptyHint* m_listHint = nullptr;
 
     // Used to do instant searching with a delay to cache quick changes
     QTimer m_searchTimer;

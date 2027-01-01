@@ -38,14 +38,30 @@
 #include "ui_ProxyPage.h"
 
 #include <QButtonGroup>
+#include <QLabel>
 #include <QTabBar>
 
 #include "Application.h"
 #include "settings/SettingsObject.h"
+#include "ui/widgets/SettingsForm.h"
 
 ProxyPage::ProxyPage(QWidget* parent) : QWidget(parent), ui(new Ui::ProxyPage)
 {
     ui->setupUi(this);
+
+    auto* form = new SettingsForm(this);
+    auto* section = form->addSection(tr("Proxy"));
+    // the title of the group box is what describes the choice
+    auto* typeLabel = new QLabel(ui->proxyTypeBox->title(), this);
+    section->addChoice(typeLabel, ui->proxyGroup);
+    section->addNote(ui->proxyPlainTextWarningLabel_2);
+    section = form->addSection(ui->proxyAddrBox);
+    section->addRow(nullptr, { ui->proxyAddrEdit, ui->proxyPortEdit });
+    section = form->addSection(ui->proxyAuthBox);
+    section->addRow(ui->proxyUsernameLabel, { ui->proxyUserEdit });
+    section->addRow(ui->proxyPasswordLabel, { ui->proxyPassEdit });
+    section->addNote(ui->proxyPlainTextWarningLabel);
+
     loadSettings();
     updateCheckboxStuff();
 

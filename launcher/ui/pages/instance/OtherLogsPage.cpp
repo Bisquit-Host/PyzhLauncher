@@ -48,6 +48,7 @@
 #include <QFileSystemWatcher>
 #include <QShortcut>
 #include <QUrl>
+#include <QtConcurrentRun>
 
 OtherLogsPage::OtherLogsPage(QString id, QString displayName, QString helpPage, BaseInstance* instance, QWidget* parent)
     : QWidget(parent)
@@ -214,7 +215,9 @@ void OtherLogsPage::on_selectLogBox_currentIndexChanged(const int index)
 
     if ((index != 0 || m_instance) && (file.isEmpty() || !QFile::exists(FS::PathCombine(m_basePath, file)))) {
         m_currentFile = QString();
-        ui->text->clear();
+        m_currentLoad++;
+        m_loading = false;
+        ui->text->setModel(nullptr);
         setControlsEnabled(false);
     } else {
         m_currentFile = file;
@@ -236,8 +239,113 @@ void OtherLogsPage::on_btnReload_clicked()
     }
 }
 
+OtherLogsPage::Content OtherLogsPage::readFile(const QString& path, bool isLauncherLog, int maxLines, const QString& overflowMessage)
+{
+    QFile file(path);
+    if (!file.open(QFile::ReadOnly)) {
+        return { .entries = {}, .error = tr("Unable to open %1 for reading: %2").arg(path, file.errorString()) };
+    }
+
+    Content content;
+    MessageLevel last = MessageLevel::Unknown;
+    const bool stopOnOverflow = !overflowMessage.isEmpty();
+
+    // Try to determine a level for each line. Returns true if there are too many of them.
+    auto handleLine = [&](QString line) {
+        if (!line.isEmpty() && line.back() == '\n') {
+            line.chop(1);
+        }
+        if (!line.isEmpty() && line.back() == '\r') {
+            line.chop(1);
+        }
+        if (line.isEmpty()) {
+            return false;
+        }
+        if (stopOnOverflow && content.entries.size() == maxLines - 1) {
+            content.entries.append({ .level = MessageLevel::Fatal, .line = overflowMessage });
+            return true;
+        }
+
+        if (isLauncherLog) {
+            QString lineTemp = line;  // don't edit out the time and level for clarity
+            last = MessageLevel::takeFromLauncherLine(lineTemp);
+        } else {
+            last = LogParser::guessLevel(line, last);
+        }
+        content.entries.append({ .level = last, .line = line });
+        // The model only keeps the last ones. Don't keep all of them in memory until then.
+        if (!stopOnOverflow && content.entries.size() >= 2 * static_cast<qsizetype>(maxLines)) {
+            content.entries.remove(0, content.entries.size() - maxLines);
+        }
+        return false;
+    };
+
+    if (path.endsWith(".gz")) {
+        QByteArray buffer;
+        const auto error = GZip::readGzFileByBlocks(&file, [&handleLine, &buffer](const QByteArray& d) {
+            const auto block = buffer + d;
+            auto view = QByteArrayView{ block };
+
+            qsizetype newlineIndex = -1;
+            while ((newlineIndex = view.indexOf('\n')) != -1) {
+                if (handleLine(QString::fromUtf8(view.first(newlineIndex)))) {
+                    buffer.clear();
+                    return false;
+                }
+                view = view.sliced(newlineIndex + 1);
+            }
+
+            buffer = view.toByteArray();
+            return true;
+        });
+
+        if (!error.isEmpty()) {
+            return { .entries = {}, .error = tr("The file (%1) encountered an error when reading: %2.").arg(path, error) };
+        }
+        if (!buffer.isEmpty()) {
+            handleLine(QString::fromUtf8(buffer));
+        }
+    } else {
+        while (!file.atEnd() && !handleLine(QString::fromUtf8(file.readLine()))) {
+        }
+    }
+    return content;
+}
+
+void OtherLogsPage::showMessage(const QString& message)
+{
+    ui->text->setModel(nullptr);
+    ui->text->document()->setDefaultFont(m_proxy->getFont());
+    ui->text->setPlainText(message);
+}
+
+void OtherLogsPage::showContent(const Content& content)
+{
+    if (!content.error.isEmpty()) {
+        showMessage(content.error);
+        return;
+    }
+    if (!m_instance) {
+        if (m_model && m_model->parent() == this) {
+            m_model->deleteLater();
+        }
+        m_model = new LogModel(this);
+        m_model->setMaxLines(getConsoleMaxLines(APPLICATION->settings()));
+        m_proxy->setSourceModel(m_model);
+    }
+    m_model->setEntries(content.entries);
+    // This adds the lines step by step, and stays at the end
+    ui->text->setModel(m_proxy);
+    if (!m_instance) {
+        UIToModelState();
+    }
+}
+
 void OtherLogsPage::reload()
 {
+    const int load = ++m_currentLoad;
+    m_loading = false;
+
     if (m_currentFile.isEmpty()) {
         if (m_instance) {
             setControlsEnabled(false);
@@ -248,120 +356,52 @@ void OtherLogsPage::reload()
             m_model = APPLICATION->logModel.get();
             m_proxy->setSourceModel(m_model);
             ui->text->setModel(m_proxy);
-            ui->text->scrollToBottom();
             UIToModelState();
             setControlsEnabled(true);
         }
         return;
     }
 
-    QFile file(FS::PathCombine(m_basePath, m_currentFile));
+    const QString path = FS::PathCombine(m_basePath, m_currentFile);
+    QFile file(path);
     if (!file.open(QFile::ReadOnly)) {
         setControlsEnabled(false);
         ui->btnReload->setEnabled(true);  // allow reload
         QMessageBox::critical(this, tr("Error"), tr("Unable to open %1 for reading: %2").arg(m_currentFile, file.errorString()));
         m_currentFile = QString();
-    } else {
-        auto setPlainText = [this](const QString& text) {
-            QTextDocument* doc = ui->text->document();
-            doc->setDefaultFont(m_proxy->getFont());
-            ui->text->setPlainText(text);
-        };
-        auto showTooBig = [setPlainText, &file]() {
-            setPlainText(tr("The file (%1) is too big. You may want to open it in a viewer optimized "
-                            "for large files.")
-                             .arg(file.fileName()));
-        };
-        if (file.size() > (1024ll * 1024ll * 12ll)) {
-            showTooBig();
-            return;
-        }
-        MessageLevel last = MessageLevel::Unknown;
+        return;
+    }
+    if (file.size() > (1024ll * 1024ll * 12ll)) {
+        showMessage(tr("The file (%1) is too big. You may want to open it in a viewer optimized "
+                       "for large files.")
+                        .arg(path));
+        return;
+    }
 
-        auto handleLine = [this, &last](QString line) {
-            if (!line.isEmpty() && line.back() == '\n') {
-                line.resize(line.size() - 1);
-            }
-            if (!line.isEmpty() && line.back() == '\r') {
-                line.resize(line.size() - 1);
-            }
-            if (line.isEmpty()) {
-                return false;
-            }
-            MessageLevel level = MessageLevel::Unknown;
+    // Don't show the content of another file in the meantime
+    ui->text->setModel(nullptr);
+    m_loading = true;
+    setControlsEnabled(true);
 
-            QString lineTemp = line;  // don't edit out the time and level for clarity
-            if (!m_instance) {
-                level = MessageLevel::takeFromLauncherLine(lineTemp);
-            } else {
-                level = LogParser::guessLevel(line, last);
-            }
-
-            last = level;
-            m_model->append(level, line);
-            return m_model->isOverFlow();
-        };
-
-        // Try to determine a level for each line
-        ui->text->clear();
-        ui->text->setModel(nullptr);
-        if (!m_instance) {
-            if (m_model && m_model->parent() == this) {
-                m_model->deleteLater();
-            }
-            m_model = new LogModel(this);
-            m_model->setMaxLines(getConsoleMaxLines(APPLICATION->settings()));
-            m_model->setStopOnOverflow(shouldStopOnConsoleOverflow(APPLICATION->settings()));
-            m_model->setOverflowMessage(tr("Cannot display this log since the log length surpassed %1 lines.").arg(m_model->getMaxLines()));
-        }
-        m_model->clear();
-        if (file.fileName().endsWith(".gz")) {
-            QByteArray buffer;
-            auto error = GZip::readGzFileByBlocks(&file, [handleLine, &buffer](const QByteArray& d) {
-                const auto block = buffer + d;
-                auto view = QByteArrayView{ block };
-
-                qsizetype newlineIndex = -1;
-                while ((newlineIndex = view.indexOf('\n')) != -1) {
-                    if (handleLine(QString::fromUtf8(view.first(newlineIndex)))) {
-                        buffer.clear();
-                        return false;
-                    }
-                    view = view.sliced(newlineIndex + 1);
-                }
-
-                buffer = QByteArray{ view };
-                return true;
-            });
-
-            if (!error.isEmpty()) {
-                setPlainText(tr("The file (%1) encountered an error when reading: %2.").arg(file.fileName(), error));
+    auto* settings = m_instance ? m_instance->settings() : APPLICATION->settings();
+    const int maxLines = getConsoleMaxLines(settings);
+    const QString overflowMessage =
+        shouldStopOnConsoleOverflow(settings) ? tr("Cannot display this log since the log length surpassed %1 lines.").arg(maxLines) : "";
+    QtConcurrent::run(&OtherLogsPage::readFile, path, m_instance == nullptr, maxLines, overflowMessage)
+        .then(this, [this, load](const Content& content) {
+            if (load != m_currentLoad) {
                 return;
             }
-            if (!buffer.isEmpty()) {
-                handleLine(QString::fromUtf8(buffer));
-            }
-        } else {
-            while (!file.atEnd() && !handleLine(QString::fromUtf8(file.readLine()))) {
-            }
-        }
-
-        if (m_instance) {
-            ui->text->setModel(m_proxy);
-            ui->text->scrollToBottom();
-        } else {
-            m_proxy->setSourceModel(m_model);
-            ui->text->setModel(m_proxy);
-            ui->text->scrollToBottom();
-            UIToModelState();
+            m_loading = false;
+            showContent(content);
             setControlsEnabled(true);
-        }
-    }
+        });
 }
 
 void OtherLogsPage::on_btnPaste_clicked()
 {
     QString name = m_currentFile.isEmpty() ? displayName() : m_currentFile;
+    ui->text->flush();
     auto res = GuiUtil::uploadPaste(name, ui->text->toPlainText(), this);
     if (!res) {
         qWarning() << "Log upload failed:" << res.error();
@@ -370,6 +410,7 @@ void OtherLogsPage::on_btnPaste_clicked()
 
 void OtherLogsPage::on_btnCopy_clicked()
 {
+    ui->text->flush();
     GuiUtil::setClipboardText(ui->text->toPlainText());
 }
 
@@ -396,7 +437,8 @@ void OtherLogsPage::on_btnDelete_clicked()
                               tr("You are about to delete \"%1\".\n"
                                  "This log will be sent to your %2 if possible - if not it will be permanently gone!\n\n"
                                  "Are you sure?")
-                                  .arg(m_currentFile).arg(GuiUtil::trashName()),
+                                  .arg(m_currentFile)
+                                  .arg(GuiUtil::trashName()),
                               QMessageBox::Yes, QMessageBox::No) == QMessageBox::No) {
         return;
     }
@@ -502,8 +544,8 @@ void OtherLogsPage::setControlsEnabled(const bool enabled)
     }
 
     ui->btnReload->setEnabled(enabled);
-    ui->btnCopy->setEnabled(enabled);
-    ui->btnPaste->setEnabled(enabled);
+    ui->btnCopy->setEnabled(enabled && !m_loading);
+    ui->btnPaste->setEnabled(enabled && !m_loading);
     ui->text->setEnabled(enabled);
 }
 

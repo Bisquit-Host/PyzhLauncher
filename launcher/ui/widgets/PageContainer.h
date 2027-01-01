@@ -39,6 +39,7 @@
 #include <QListView>
 #include <QModelIndex>
 #include <QWidget>
+#include <cstdint>
 
 #include "ui/pages/BasePageContainer.h"
 #include "ui/pages/BasePageProvider.h"
@@ -52,12 +53,33 @@ class QListView;
 class QLineEdit;
 class QStackedLayout;
 class QGridLayout;
+class QVBoxLayout;
+class AppBar;
+class SidebarPane;
 
 class PageContainer : public QWidget, public BasePageContainer {
     Q_OBJECT
    public:
-    explicit PageContainer(BasePageProvider* pageProvider, QString defaultId = QString(), QWidget* parent = nullptr);
+    enum class Style : std::uint8_t {
+        Embedded,  ///< part of a dialog
+        Window,    ///< fills a window, with a sidebar and an app bar
+    };
+
+    explicit PageContainer(BasePageProvider* pageProvider,
+                           QString defaultId = QString(),
+                           QWidget* parent = nullptr,
+                           Style style = Style::Embedded);
     ~PageContainer() override = default;
+
+    /// Only available with Style::Window
+    AppBar* appBar() const { return m_appBar; }
+    /// Widget above the list of pages. Only available with Style::Window
+    void setSidebarHeader(QWidget* header);
+    /// Search field that looks for settings on all pages. Only available with Style::Window
+    void enableSearch(const QString& placeholder);
+    /// Show headings in the list, above the first visible one of the given pages
+    void setSections(const QList<std::pair<QString, QStringList>>& sections);
+    void selectNextPage(int step);
 
     void addButtons(QWidget* buttons);
     void addButtons(QLayout* buttons);
@@ -93,9 +115,15 @@ class PageContainer : public QWidget, public BasePageContainer {
     void changeEvent(QEvent*) override;
 
     void hidePageList() { m_pageList->hide(); }
+    /// For containers that have their own title and way of switching pages. Only available with Style::Embedded
+    void hideNavigation();
+    /// The list of pages shows which one it is as well. Only available with Style::Embedded
+    void hideHeader();
 
    private:
     void createUI();
+    void createWindowUI();
+    void filterSettings(const QString& term);
     void retranslate();
 
    public slots:
@@ -117,6 +145,13 @@ class PageContainer : public QWidget, public BasePageContainer {
     QStackedLayout* m_pageStack;
     QListView* m_pageList;
     QLabel* m_header;
+    Style m_style;
+    AppBar* m_appBar = nullptr;
+    SidebarPane* m_sidebar = nullptr;
+    QVBoxLayout* m_sidebarLayout = nullptr;
+    QVBoxLayout* m_contentLayout = nullptr;
+    QLineEdit* m_search = nullptr;
+
     QGridLayout* m_layout;
     bool m_saveOnPageChange = false;
 };
